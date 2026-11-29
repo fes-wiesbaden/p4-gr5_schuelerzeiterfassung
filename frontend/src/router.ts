@@ -1,6 +1,6 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
-import { useAuthStore } from '@/stores/auth'
+import { staffSessionChangedKey, useAuthStore } from '@/stores/auth'
 import { setUnauthorizedHandler } from '@/api/client'
 import AppLayout from './layouts/AppLayout.vue'
 import LoginView from './views/LoginView.vue'
@@ -129,6 +129,11 @@ const router = createRouter({
   ]
 })
 
+// Anmeldung und Abmeldung in einem anderen Tab wechseln das gemeinsame Cookie.
+window.addEventListener('storage', (event) => {
+  if (event.key === staffSessionChangedKey) window.location.reload()
+})
+
 setUnauthorizedHandler(async () => {
   const auth = useAuthStore()
   const wasLoggedIn = auth.isLoggedIn
@@ -146,7 +151,7 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
 
   // Prüft den Anmeldestatus vor dem Seitenwechsel, falls er noch nicht geladen wurde
-  if (!auth.sessionChecked) {
+  if (!auth.sessionChecked || to.name === 'stundenplan-entwurf') {
     await auth.loadCurrentUser()
   }
 

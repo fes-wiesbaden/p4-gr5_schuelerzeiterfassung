@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
@@ -22,9 +22,38 @@ import {
 } from '@/api/timetableImport'
 import { confirmAction } from '@/confirm'
 import { showNotice } from '@/notice'
+import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
+const auth = useAuthStore()
 const draft = timetableDraft
+const canDisplayDraft = ref(document.hasFocus())
+let sessionCheck: AbortController | undefined
+
+function hideDraft() {
+  canDisplayDraft.value = false
+  sessionCheck?.abort()
+}
+
+async function checkDraftSession() {
+  hideDraft()
+  const check = new AbortController()
+  sessionCheck = check
+  await auth.loadCurrentUser(check.signal)
+  if (!check.signal.aborted)
+    canDisplayDraft.value = auth.isAdmin && document.hasFocus()
+}
+
+onMounted(() => {
+  window.addEventListener('blur', hideDraft)
+  window.addEventListener('focus', checkDraftSession)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('blur', hideDraft)
+  window.removeEventListener('focus', checkDraftSession)
+  sessionCheck?.abort()
+})
 const saving = ref(false)
 const error = ref('')
 const failedSlot = ref<number | null>(null)
@@ -353,6 +382,7 @@ async function save() {
     }))
   )
     return
+  if (!canDisplayDraft.value || draft.value !== current) return
   saving.value = true
   try {
     await importTimetable(
@@ -402,8 +432,12 @@ async function save() {
       Blockplan
     </RouterLink>
     <h1>Stundenplan-Entwurf</h1>
+    <PageError :message="error" />
 
-    <div v-if="created" class="import__done" role="status">
+    <p v-if="!canDisplayDraft" role="status">
+      Der Entwurf bleibt ausgeblendet, bis die Sitzung geprüft ist.
+    </p>
+    <div v-else-if="created" class="import__done" role="status">
       <h2>
         <i class="pi pi-check-circle" aria-hidden="true" /> „{{ created }}“ ist
         angelegt
@@ -432,8 +466,6 @@ async function save() {
       <ul v-if="draft.notes.length" class="import__notes">
         <li v-for="(note, index) in draft.notes" :key="index">{{ note }}</li>
       </ul>
-
-      <PageError :message="error" />
 
       <label class="import__name">
         Name des Stundenplans

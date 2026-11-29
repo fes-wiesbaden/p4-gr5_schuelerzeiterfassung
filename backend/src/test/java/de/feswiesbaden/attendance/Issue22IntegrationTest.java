@@ -103,7 +103,10 @@ class Issue22IntegrationTest {
     assertCookie(login, "SESSION", true);
     assertCookie(login, "XSRF-TOKEN", false);
     assertThat(client.csrf()).isNotEqualTo(before);
-    assertThat(mapper.readTree(login.body()).properties()).hasSize(2);
+    assertThat(mapper.readTree(login.body()).properties()).hasSize(3);
+    assertThat(mapper.readTree(login.body()).path("draftSession").asText())
+        .isNotBlank()
+        .isNotEqualTo(client.cookies.get("SESSION"));
     assertThat(mapper.readTree(login.body()).path("role").asText()).isEqualTo(role);
     assertThat(mapper.readTree(login.body()).path("name").asText())
         .isEqualTo("Test " + username.toUpperCase(java.util.Locale.ROOT));
@@ -212,12 +215,17 @@ class Issue22IntegrationTest {
   @Test
   void secondLoginExpiresOldSessionButOtherUsersRemainLoggedIn() throws Exception {
     var first = authenticated();
+    var firstScope = mapper.readTree(first.get("/api/me").body()).path("draftSession").asText();
     var teacher = new Client();
     teacher.get("/api/me");
     teacher.login("test.lehrkraft", PASSWORD);
     var second = new Client();
     second.get("/api/me");
-    assertThat(second.login("TEST.ADMINISTRATOR", PASSWORD).statusCode()).isEqualTo(200);
+    var login = second.login("TEST.ADMINISTRATOR", PASSWORD);
+    assertThat(login.statusCode()).isEqualTo(200);
+    assertThat(mapper.readTree(login.body()).path("draftSession").asText())
+        .isNotBlank()
+        .isNotEqualTo(firstScope);
     assertThat(first.get("/api/me").statusCode()).isEqualTo(401);
     assertThat(first.cookies).doesNotContainKey("SESSION");
     assertThat(second.get("/api/me").statusCode()).isEqualTo(200);

@@ -121,6 +121,7 @@ class StaffApiErrors {
               "ATTENDANCE_BOOKING_CHANGED",
               "EXCUSAL_PREVIEW_CHANGED",
               "EXCUSAL_PREVIEW_EXPIRED",
+              "TIMETABLE_DRAFT_SESSION_CHANGED",
               "ATTENDANCE_ALREADY_PRESENT",
               "OVERLAPPING_PLANNED_ATTENDANCE_STATUS" ->
           error(HttpStatus.CONFLICT, code);

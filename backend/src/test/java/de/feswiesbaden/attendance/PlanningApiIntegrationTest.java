@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import de.feswiesbaden.attendance.dtos.RawScanDTO;
 import de.feswiesbaden.attendance.enums.ScanResult;
 import de.feswiesbaden.attendance.login.StaffPrincipal;
@@ -63,6 +64,8 @@ class PlanningApiIntegrationTest {
   @Autowired JdbcTemplate jdbc;
 
   @Autowired MockMvc mvc;
+
+  @Autowired ObjectMapper mapper;
 
   @Autowired AttendanceAccountingService accounting;
 
@@ -296,7 +299,30 @@ class PlanningApiIntegrationTest {
         .andExpect(jsonPath("$.code").value("ADMINISTRATOR_REQUIRED"));
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM timetable", Integer.class))
         .isEqualTo(timetablesBefore);
-    Long id = createdIdOk(write(path, admin, valid));
+    String session =
+        mapper
+            .readTree(
+                mvc.perform(get("/api/me").session(admin))
+                    .andReturn()
+                    .getResponse()
+                    .getContentAsString())
+            .path("draftSession")
+            .asText();
+    write(
+            path,
+            admin,
+            valid.replace(
+                "{\"name\":", "{\"draftSession\":\"" + UUID.randomUUID() + "\",\"name\":"))
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("TIMETABLE_DRAFT_SESSION_CHANGED"));
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM timetable", Integer.class))
+        .isEqualTo(timetablesBefore);
+    Long id =
+        createdIdOk(
+            write(
+                path,
+                admin,
+                valid.replace("{\"name\":", "{\"draftSession\":\"" + session + "\",\"name\":")));
     assertThat(jdbc.queryForObject("SELECT name FROM timetable WHERE id = ?", String.class, id))
         .isEqualTo("Import");
     assertThat(
