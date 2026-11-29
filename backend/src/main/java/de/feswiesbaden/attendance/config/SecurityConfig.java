@@ -178,7 +178,9 @@ public class SecurityConfig {
                         "/api/students/rfid-uids",
                         "/api/students/{studentId}/attendance/week",
                         "/api/students/{studentId}/attendance/calendar",
-                        "/api/students/{studentId}")
+                        "/api/students/{studentId}",
+                        "/api/logs/raw-scans",
+                        "/api/logs/audits")
                     .authenticated()
                     .requestMatchers(
                         HttpMethod.POST,

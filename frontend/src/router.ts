@@ -101,6 +101,12 @@ const router = createRouter({
           meta: { title: 'CSV-Export' }
         },
         {
+          path: 'logs',
+          name: 'logs',
+          component: () => import('./views/LogsView.vue'),
+          meta: { title: 'Logs' }
+        },
+        {
           path: 'raeume',
           name: 'raeume',
           component: RoomsView,

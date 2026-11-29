@@ -17,7 +17,8 @@ export const mainNavItems: NavItem[] = [
     routeName: 'planung',
     icon: 'pi-calendar'
   },
-  { label: 'CSV-Export', routeName: 'auswertungen', icon: 'pi-download' }
+  { label: 'CSV-Export', routeName: 'auswertungen', icon: 'pi-download' },
+  { label: 'Logs', routeName: 'logs', icon: 'pi-list' }
 ]
 
 export const administrationNavItems: NavItem[] = [
