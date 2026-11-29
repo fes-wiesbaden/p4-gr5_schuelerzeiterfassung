@@ -191,6 +191,7 @@ public class SecurityConfig {
                         "/api/classes",
                         "/api/classes/{classId}/students",
                         "/api/classes/{classId}/account-resets",
+                        "/api/attendance/export",
                         "/api/students/{studentId}/attendance/{date}/status-corrections",
                         "/api/students/{studentId}/attendance/{date}/open-absence-excuses",
                         "/api/students/{studentId}/attendance/{date}/manual-absence-minutes",

@@ -19,6 +19,7 @@ import de.feswiesbaden.attendance.repository.SchoolClassRepository;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassPlan;
 import de.feswiesbaden.attendance.repository.StaffAccessRepository.StaffIdentity;
 import de.feswiesbaden.attendance.repository.StudentRepository;
+import de.feswiesbaden.attendance.repository.StudentRepository.AttendanceStudent;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -35,14 +36,17 @@ import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
@@ -779,44 +783,160 @@ public class AttendanceAccountingService {
             .collect(Collectors.groupingBy(PlannedStatus::studentId));
     List<DailyStudent> result = new ArrayList<>();
     for (var student : students.findAttendanceStudents(classId)) {
-      var dayAudits = audits.getOrDefault(student.id(), List.of());
-      boolean planned = !slots.isEmpty() && !date.isBefore(berlinDate(student.createdAt()));
-      if (!planned && dayAudits.isEmpty()) {
-        continue;
+      var day =
+          readStudentDay(
+              date,
+              now,
+              slots,
+              student,
+              audits.getOrDefault(student.id(), List.of()),
+              plannedStatuses.getOrDefault(student.id(), List.of()));
+      if (day != null) {
+        result.add(day);
       }
-      var timeline =
-          includePlannedStatuses(dayAudits, plannedStatuses.getOrDefault(student.id(), List.of()));
-      var contribution = planned ? calculate(date, slots, timeline, now) : null;
-      var full = planned ? fullAbsenceStatus(date, slots, timeline, contribution, now) : null;
-      long minutes =
-          planned
-              ? contribution.unexcused() + manualAbsenceMinutes(dayAudits)
-              : dayAudits.stream().mapToLong(Audit::unexcusedDelta).sum();
-      var status = statusAt(timeline, now);
-      boolean present = wasPresent(dayAudits);
-      if (status == AttendanceStatus.ABWESEND) {
-        status =
-            present
-                ? AttendanceStatus.ANWESEND
-                : displayedExcusal(timeline, slots, date, now, full);
-      }
-      result.add(
-          new DailyStudent(
-              student.id(),
-              student.firstName(),
-              student.lastName(),
-              status,
-              minutes,
-              present,
-              full,
-              manualAbsenceMinutes(dayAudits),
-              planned
-                  ? contribution.excused()
-                  : dayAudits.stream().mapToLong(Audit::excusedDelta).sum(),
-              planned && canMarkAbsent(dayAudits),
-              student.birthDate()));
     }
     return result;
+  }
+
+  /** Liest Tagesdetails seit Beginn des laufenden Blocks und die gebuchten Zeugniswerte */
+  @Transactional(readOnly = true)
+  public List<StudentExport> readExport(Map<Long, List<Long>> selection) {
+    var actor = authorization.currentStaff();
+    var accessible = classes.findAccessible(actor.id(), actor.administrator());
+    var accessibleIds = accessible.stream().map(c -> c.id()).collect(Collectors.toSet());
+    if (!accessibleIds.containsAll(selection.keySet())) {
+      throw new AccessDeniedException("CLASS_ACCESS_DENIED");
+    }
+    var now = now();
+    var today = berlinDate(now);
+    List<StudentExport> result = new ArrayList<>();
+    for (var schoolClass : accessible) {
+      var selected = selection.get(schoolClass.id());
+      if (selected == null) {
+        continue;
+      }
+      var classId = schoolClass.id();
+      var plan = readPlan(classId);
+      var periods = accounting.findPeriods(classId, false);
+      requirePlanPeriods(plan, periods);
+      var start =
+          periods.stream()
+              .filter(
+                  period -> !today.isBefore(period.startsOn()) && !today.isAfter(period.endsOn()))
+              .map(Period::startsOn)
+              .findFirst()
+              .orElseThrow(() -> new IllegalArgumentException("NO_ACTIVE_EXPORT_BLOCK"));
+      var ids = Set.copyOf(selected);
+      var roster =
+          students.findAttendanceStudents(classId).stream()
+              .filter(student -> ids.isEmpty() || ids.contains(student.id()))
+              .toList();
+      if (!ids.isEmpty() && ids.size() != roster.size()) {
+        throw new IllegalArgumentException("INVALID_EXPORT_SELECTION");
+      }
+
+      var slots = daySlots(plan, periods);
+      var audits = accounting.findClassDayAudits(classId, start, today, today);
+      var plannedStatuses =
+          accounting.findClassPlannedStatuses(classId, start, today, today).stream()
+              .collect(
+                  Collectors.groupingBy(
+                      PlannedStatus::date, Collectors.groupingBy(PlannedStatus::studentId)));
+      Map<Long, List<ExportDay>> days = new HashMap<>();
+      for (var date = start; !date.isAfter(today); date = date.plusDays(1)) {
+        var daySlots = slots.apply(date);
+        var dayAudits = audits.getOrDefault(date, Map.of());
+        var dayStatuses = plannedStatuses.getOrDefault(date, Map.of());
+        for (var student : roster) {
+          var day =
+              readStudentDay(
+                  date,
+                  now,
+                  daySlots,
+                  student,
+                  dayAudits.getOrDefault(student.id(), List.of()),
+                  dayStatuses.getOrDefault(student.id(), List.of()));
+          if (day != null) {
+            days.computeIfAbsent(student.id(), id -> new ArrayList<>())
+                .add(
+                    new ExportDay(
+                        date, day.status(), day.unexcusedMinutes(), day.excusedMinutes()));
+          }
+        }
+      }
+      for (var student : students.findByClassId(classId)) {
+        if (ids.isEmpty() || ids.contains(student.id())) {
+          result.add(
+              new StudentExport(
+                  schoolClass.classCode(),
+                  student.firstName(),
+                  student.lastName(),
+                  student.unexcusedMinutes(),
+                  student.excusedMinutes(),
+                  student.unexcusedHours(),
+                  student.excusedHours(),
+                  student.unexcusedDays(),
+                  student.excusedDays(),
+                  days.getOrDefault(student.id(), List.of())));
+        }
+      }
+    }
+    return result;
+  }
+
+  /** Enthält die Tageswerte für den CSV-Export */
+  public record ExportDay(
+      LocalDate date, AttendanceStatus status, long unexcusedMinutes, long excusedMinutes) {}
+
+  /** Enthält die gebuchten Zeugniswerte und Tagesdetails des laufenden Blocks */
+  public record StudentExport(
+      String classCode,
+      String firstName,
+      String lastName,
+      int unexcusedMinutes,
+      int excusedMinutes,
+      int unexcusedHours,
+      int excusedHours,
+      int unexcusedDays,
+      int excusedDays,
+      List<ExportDay> days) {}
+
+  private static DailyStudent readStudentDay(
+      LocalDate date,
+      LocalDateTime now,
+      List<Slot> slots,
+      AttendanceStudent student,
+      List<Audit> dayAudits,
+      List<PlannedStatus> plannedStatuses) {
+    boolean planned = !slots.isEmpty() && !date.isBefore(berlinDate(student.createdAt()));
+    if (!planned && dayAudits.isEmpty()) {
+      return null;
+    }
+    var timeline = includePlannedStatuses(dayAudits, plannedStatuses);
+    var contribution = planned ? calculate(date, slots, timeline, now) : null;
+    var full = planned ? fullAbsenceStatus(date, slots, timeline, contribution, now) : null;
+    long minutes =
+        planned
+            ? contribution.unexcused() + manualAbsenceMinutes(dayAudits)
+            : dayAudits.stream().mapToLong(Audit::unexcusedDelta).sum();
+    var status = statusAt(timeline, now);
+    boolean present = wasPresent(dayAudits);
+    if (status == AttendanceStatus.ABWESEND) {
+      status =
+          present ? AttendanceStatus.ANWESEND : displayedExcusal(timeline, slots, date, now, full);
+    }
+    return new DailyStudent(
+        student.id(),
+        student.firstName(),
+        student.lastName(),
+        status,
+        minutes,
+        present,
+        full,
+        manualAbsenceMinutes(dayAudits),
+        planned ? contribution.excused() : dayAudits.stream().mapToLong(Audit::excusedDelta).sum(),
+        planned && canMarkAbsent(dayAudits),
+        student.birthDate());
   }
 
   private static AttendanceStatus displayedExcusal(
@@ -1311,7 +1431,10 @@ public class AttendanceAccountingService {
     if (!retained(plan, now)) {
       return date -> List.of();
     }
-    var periods = accounting.findPeriods(plan.classId(), false);
+    return daySlots(plan, accounting.findPeriods(plan.classId(), false));
+  }
+
+  private Function<LocalDate, List<Slot>> daySlots(ClassPlan plan, List<Period> periods) {
     requirePlanPeriods(plan, periods);
     var slots = accounting.findSlots(plan.timetableId(), false);
     var cancellations = accounting.findCancellations(plan.classId());

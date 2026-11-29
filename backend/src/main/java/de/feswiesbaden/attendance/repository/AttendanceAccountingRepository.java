@@ -225,8 +225,14 @@ public class AttendanceAccountingRepository {
 
   /** Liest die noch aufbewahrten Audits eines Klassentags nach Schüler gruppiert */
   public Map<Long, List<Audit>> findDayAudits(Long classId, LocalDate date, LocalDate today) {
+    return findClassDayAudits(classId, date, date, today).getOrDefault(date, Map.of());
+  }
+
+  /** Liest aufbewahrte Audits einer Klasse nach Datum und Schüler gruppiert */
+  public Map<LocalDate, Map<Long, List<Audit>>> findClassDayAudits(
+      Long classId, LocalDate from, LocalDate through, LocalDate today) {
     return jdbc.query(
-        "SELECT h.student_id,"
+        "SELECT a.attendance_date, h.student_id,"
             + AUDIT_COLUMNS
             + """
 
@@ -234,11 +240,21 @@ public class AttendanceAccountingRepository {
         JOIN attendance a ON a.id = h.attendance_id AND a.student_id = h.student_id
         JOIN student s ON s.id = a.student_id
         JOIN deletion_date d ON d.id = h.deletion_date_id
-        WHERE s.school_class_id = ? AND a.attendance_date = ? AND d.delete_after > ?
+        WHERE s.school_class_id = ? AND a.attendance_date BETWEEN ? AND ? AND d.delete_after > ?
         """,
-        grouped(row -> row.getLong("student_id"), this::audit),
+        rows -> {
+          Map<LocalDate, Map<Long, List<Audit>>> days = new HashMap<>();
+          while (rows.next()) {
+            days.computeIfAbsent(
+                    rows.getObject("attendance_date", LocalDate.class), date -> new HashMap<>())
+                .computeIfAbsent(rows.getLong("student_id"), id -> new ArrayList<>())
+                .add(audit(rows));
+          }
+          return days;
+        },
         classId,
-        date,
+        from,
+        through,
         today);
   }
 
@@ -385,17 +401,24 @@ public class AttendanceAccountingRepository {
   /** Liest die Vormerkungen aller Schüler eines Klassentags */
   public List<PlannedStatus> findClassPlannedStatuses(
       Long classId, LocalDate date, LocalDate today) {
+    return findClassPlannedStatuses(classId, date, date, today);
+  }
+
+  /** Liest die Vormerkungen einer Klasse für einen zusammenhängenden Zeitraum */
+  public List<PlannedStatus> findClassPlannedStatuses(
+      Long classId, LocalDate from, LocalDate through, LocalDate today) {
     return jdbc.query(
         """
         SELECT p.student_id, p.attendance_date, p.starts_at, p.ends_at, p.status
         FROM planned_attendance_status p JOIN deletion_date d ON d.id = p.deletion_date_id
         JOIN student s ON s.id = p.student_id
-        WHERE s.school_class_id = ? AND p.attendance_date = ? AND d.delete_after > ?
+        WHERE s.school_class_id = ? AND p.attendance_date BETWEEN ? AND ? AND d.delete_after > ?
         ORDER BY p.starts_at
         """,
         this::plannedStatus,
         classId,
-        date,
+        from,
+        through,
         today);
   }
 
