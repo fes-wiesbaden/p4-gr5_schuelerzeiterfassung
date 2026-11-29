@@ -1,6 +1,7 @@
 package de.feswiesbaden.attendance;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.contains;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -58,6 +59,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Sql("/fixtures/attendance.sql")
 class Issue45IntegrationTest {
   private static final String CLASS_DAY = "/api/classes/1/attendance?date=2026-09-14";
+
+  private static final String TARGET_STUDENT = "$[?(@.studentId == 1)]";
 
   private static final String CORRECTION =
       "/api/students/1/attendance/2026-09-14/status-corrections";
@@ -130,7 +133,7 @@ class Issue45IntegrationTest {
         .andExpect(content().json("{\"code\":\"NOT_FOUND\"}"));
     mvc.perform(get(CLASS_DAY).session(staffSession("test.teacher.a")))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].studentId").value(1));
+        .andExpect(jsonPath(TARGET_STUDENT + ".studentId", contains(1)));
 
     write(post(CORRECTION), teacher, EXCUSE)
         .andExpect(status().isNotFound())
@@ -150,9 +153,9 @@ class Issue45IntegrationTest {
         jdbc.queryForObject("SELECT id FROM staff WHERE username = 'test.teacher.a'", Long.class);
     mvc.perform(get(CLASS_DAY).session(teacher))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].studentId").value(1))
-        .andExpect(jsonPath("$[0].status").value("ABWESEND"))
-        .andExpect(jsonPath("$[0].unexcusedMinutes").value(180));
+        .andExpect(jsonPath(TARGET_STUDENT + ".studentId", contains(1)))
+        .andExpect(jsonPath(TARGET_STUDENT + ".status", contains("ABWESEND")))
+        .andExpect(jsonPath(TARGET_STUDENT + ".unexcusedMinutes", contains(180)));
 
     write(post(CORRECTION), teacher, EXCUSE)
         .andExpect(status().isOk())
@@ -176,9 +179,9 @@ class Issue45IntegrationTest {
 
     mvc.perform(get(CLASS_DAY).session(teacher))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$[0].studentId").value(1))
-        .andExpect(jsonPath("$[0].status").value("ENTSCHULDIGT"))
-        .andExpect(jsonPath("$[0].unexcusedMinutes").value(15));
+        .andExpect(jsonPath(TARGET_STUDENT + ".studentId", contains(1)))
+        .andExpect(jsonPath(TARGET_STUDENT + ".status", contains("ENTSCHULDIGT")))
+        .andExpect(jsonPath(TARGET_STUDENT + ".unexcusedMinutes", contains(15)));
     mvc.perform(get("/api/students/1").session(teacher))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.unexcusedMinutes").value(15))

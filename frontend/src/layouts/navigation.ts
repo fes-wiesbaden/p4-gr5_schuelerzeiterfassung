@@ -16,7 +16,8 @@ export const mainNavItems: NavItem[] = [
     label: 'Stunden- und Blockplan',
     routeName: 'planung',
     icon: 'pi-calendar'
-  }
+  },
+  { label: 'CSV-Export', routeName: 'auswertungen', icon: 'pi-download' }
 ]
 
 export const administrationNavItems: NavItem[] = [

@@ -42,6 +42,7 @@ describe('AppLayout Navigation', () => {
         administration
       )
       expect(wrapper.find('a[href="/personal"]').exists()).toBe(administration)
+      expect(wrapper.get('a[href="/auswertungen"]').text()).toBe('CSV-Export')
       wrapper.unmount()
     }
   )

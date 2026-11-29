@@ -94,7 +94,12 @@ const router = createRouter({
           component: () => import('./views/TimetableImportView.vue'),
           meta: { adminOnly: true, title: 'Stundenplan-Entwurf' }
         },
-        { path: 'auswertungen', redirect: { name: 'schueler' } },
+        {
+          path: 'auswertungen',
+          name: 'auswertungen',
+          component: () => import('./views/CsvExportView.vue'),
+          meta: { title: 'CSV-Export' }
+        },
         {
           path: 'raeume',
           name: 'raeume',
