@@ -2,6 +2,7 @@ package de.feswiesbaden.attendance.login;
 
 import de.feswiesbaden.attendance.entities.Staff;
 import de.feswiesbaden.attendance.enums.Role;
+import java.util.UUID;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -45,7 +46,8 @@ public class StaffLoginService implements UserDetailsService {
             .orElseThrow(() -> new UsernameNotFoundException("LOGIN_FAILED"));
     return new AuthUser(
         account.getFirstName() + " " + account.getLastName(),
-        account.getRole() == Role.ADMINISTRATOR ? "admin" : "lehrkraft");
+        account.getRole() == Role.ADMINISTRATOR ? "admin" : "lehrkraft",
+        principal.draftSession());
   }
 
   /** Sucht das Konto zum Nutzernamen und meldet fehlende Konten mit einem neutralen Fehler */
@@ -55,5 +57,5 @@ public class StaffLoginService implements UserDetailsService {
         .orElseThrow(() -> new UsernameNotFoundException("LOGIN_FAILED"));
   }
 
-  public record AuthUser(String name, String role) {}
+  public record AuthUser(String name, String role, UUID draftSession) {}
 }
