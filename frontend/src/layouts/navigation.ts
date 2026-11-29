@@ -22,14 +22,5 @@ export const mainNavItems: NavItem[] = [
 
 export const administrationNavItems: NavItem[] = [
   { label: 'Räume', routeName: 'raeume', icon: 'pi-building' },
-  {
-    label: 'Terminals',
-    routeName: 'terminals',
-    icon: 'pi-desktop'
-  },
-  {
-    label: 'Personal',
-    routeName: 'personal',
-    icon: 'pi-id-card'
-  }
+  { label: 'Lehrkräfte', routeName: 'personal', icon: 'pi-id-card' }
 ]

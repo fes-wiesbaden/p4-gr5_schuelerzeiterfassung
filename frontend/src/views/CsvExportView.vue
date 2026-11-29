@@ -3,7 +3,12 @@ import { computed, onMounted, ref } from 'vue'
 import { loadData, postJson } from '@/api/client'
 
 type SchoolClass = { id: number; classCode: string }
-type Student = { id: number; firstName: string; lastName: string }
+type Student = {
+  id: number
+  classId: number
+  firstName: string
+  lastName: string
+}
 type Mode = 'class' | 'student' | 'group'
 
 const classes = ref<SchoolClass[]>([])
@@ -33,14 +38,12 @@ async function changeMode() {
   if (mode.value === 'class' || rosterLoaded.value) return
   loading.value = true
   try {
-    students.value = Object.fromEntries(
-      await Promise.all(
-        classes.value.map(async ({ id }) => [
-          id,
-          await loadData<Student[]>(`/api/classes/${id}/students`)
-        ])
-      )
-    )
+    const roster = await loadData<Student[]>('/api/students')
+    const grouped: Record<number, Student[]> = {}
+    for (const student of roster) {
+      ;(grouped[student.classId] ??= []).push(student)
+    }
+    students.value = grouped
     rosterLoaded.value = true
   } catch {
     error.value = 'Schüler konnten nicht geladen werden.'
@@ -66,6 +69,12 @@ const selection = computed<Record<number, number[]>>(() => {
 })
 
 async function download() {
+  if (
+    downloading.value ||
+    loading.value ||
+    !Object.keys(selection.value).length
+  )
+    return
   error.value = ''
   downloading.value = true
   try {
