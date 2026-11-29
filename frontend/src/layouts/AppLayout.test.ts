@@ -47,7 +47,9 @@ describe('AppLayout Navigation', () => {
   )
 
   it('leitet Lehrkräfte von Verwaltungsseiten auf „Kein Zugriff“ um', async () => {
-    useAuthStore().user = { name: 'Test', role: 'lehrkraft' }
+    const teacher = { name: 'Test', role: 'lehrkraft' as const }
+    useAuthStore().user = teacher
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(teacher)))
     await router.push('/planung/entwurf')
     expect(router.currentRoute.value.name).toBe('kein-zugriff')
   })

@@ -4,7 +4,7 @@ import PrimeVue from 'primevue/config'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
-import { timetableDraft } from '@/api/timetableImport'
+import { setTimetableDraftSession, timetableDraft } from '@/api/timetableImport'
 import TimetableImportView from './TimetableImportView.vue'
 
 const router = createRouter({
@@ -17,10 +17,12 @@ const router = createRouter({
 
 beforeEach(() => {
   setActivePinia(createPinia())
+  setTimetableDraftSession('test-sitzung')
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
 })
 
 afterEach(() => {
-  timetableDraft.value = undefined
+  setTimetableDraftSession()
   document.cookie = 'XSRF-TOKEN=; Max-Age=0'
 })
 
@@ -105,6 +107,7 @@ it('legt den Entwurf erst nach Korrektur und Bestätigung an', async () => {
   )
   expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).toEqual({
     name: '10/11/12BE13 · aus Bild',
+    draftSession: 'test-sitzung',
     slots: [
       {
         weekday: 'MONTAG',
@@ -162,6 +165,76 @@ it('markiert die vom Server abgelehnte Zeile und behält den Entwurf', async () 
   expect(
     wrapper.findAll('.import__row')[1]!.classes('import__row--problem')
   ).toBe(true)
+  wrapper.unmount()
+})
+
+it.each(['test-sitzung', 'andere-sitzung'])(
+  'prüft die Sitzung erneut, bevor der Entwurf nach einem Fensterwechsel angezeigt wird (%s)',
+  async (session) => {
+    timetableDraft.value = draft()
+    let confirmSession!: (response: Response) => void
+    const pendingSession = new Promise<Response>((resolve) => {
+      confirmSession = resolve
+    })
+    const fetchMock = vi.fn().mockReturnValue(pendingSession)
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mount(TimetableImportView, {
+      global: { plugins: [router, PrimeVue] }
+    })
+
+    expect(wrapper.text()).toContain('Fach nur teilweise lesbar')
+    window.dispatchEvent(new Event('blur'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).not.toContain('Fach nur teilweise lesbar')
+
+    window.dispatchEvent(new Event('focus'))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.text()).not.toContain('Fach nur teilweise lesbar')
+    expect(fetchMock).toHaveBeenCalledWith('/api/me', expect.any(Object))
+
+    confirmSession(
+      Response.json({
+        name: 'Verwaltung',
+        role: 'admin',
+        draftSession: session
+      })
+    )
+    await flushPromises()
+    const sameSession = session === 'test-sitzung'
+    expect(wrapper.text().includes('Fach nur teilweise lesbar')).toBe(
+      sameSession
+    )
+    expect(timetableDraft.value !== undefined).toBe(sameSession)
+    wrapper.unmount()
+  }
+)
+
+it('verwirft den vom Server als sitzungsfremd abgelehnten Entwurf mit Hinweis', async () => {
+  timetableDraft.value = draft()
+  timetableDraft.value.slots[1]!.roomId = 1
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValue(
+        Response.json(
+          { code: 'TIMETABLE_DRAFT_SESSION_CHANGED' },
+          { status: 409 }
+        )
+      )
+  )
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const wrapper = mount(TimetableImportView, {
+    global: { plugins: [router, PrimeVue] }
+  })
+
+  await wrapper.get('.import__actions button').trigger('click')
+  await flushPromises()
+
+  expect(timetableDraft.value).toBeUndefined()
+  expect(wrapper.text()).toContain(
+    'Die Sitzung des Entwurfs hat sich geändert.'
+  )
   wrapper.unmount()
 })
 

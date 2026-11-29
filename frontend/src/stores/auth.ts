@@ -2,13 +2,24 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 
 import { getJson, postJson } from '@/api/client'
-import { timetableDraft } from '@/api/timetableImport'
+import { setTimetableDraftSession } from '@/api/timetableImport'
 
 export type Role = 'admin' | 'lehrkraft'
 
 export interface AuthUser {
   name: string
   role: Role
+  draftSession?: string
+}
+
+export const staffSessionChangedKey = 'attendance-staff-session-changed'
+
+function announceSessionChange() {
+  try {
+    window.localStorage.setItem(staffSessionChangedKey, crypto.randomUUID())
+  } catch {
+    // Die sitzungsgebundene Wiederherstellung funktioniert auch ohne Tab-Signal.
+  }
 }
 
 // Abgelehnte Anmeldungen erhalten denselben Text, damit kein Rückschluss auf
@@ -50,7 +61,8 @@ export const useAuthStore = defineStore('auth', () => {
 
       const authenticatedUser = (await response.json()) as AuthUser
       clearSession()
-      user.value = authenticatedUser
+      setUser(authenticatedUser)
+      announceSessionChange()
       return true
     } catch {
       errorMessage.value = SERVER_UNREACHABLE
@@ -60,9 +72,17 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  function setUser(authenticatedUser: AuthUser | null) {
+    setTimetableDraftSession(
+      authenticatedUser?.role === 'admin'
+        ? authenticatedUser.draftSession
+        : undefined
+    )
+    user.value = authenticatedUser
+  }
+
   function clearSession() {
-    timetableDraft.value = undefined
-    user.value = null
+    setUser(null)
     sessionChecked.value = true
     errorMessage.value = ''
   }
@@ -80,6 +100,7 @@ export const useAuthStore = defineStore('auth', () => {
       // Nach der Abmeldung muss /api/me erneut aufgerufen werden, damit vor
       // der nächsten Anmeldung wieder ein CSRF-Token-Cookie vorhanden ist
       sessionChecked.value = false
+      announceSessionChange()
       return true
     } catch {
       errorMessage.value =
@@ -92,12 +113,17 @@ export const useAuthStore = defineStore('auth', () => {
 
   // Lädt Anzeigenamen und Rolle aus einer noch gültigen Cookiesitzung.
   // So wird der nach einem Neuladen leere Store wieder mit dem Backend abgeglichen
-  async function loadCurrentUser() {
+  async function loadCurrentUser(signal?: AbortSignal) {
     try {
-      const response = await getJson('/api/me')
-      user.value = response.ok ? ((await response.json()) as AuthUser) : null
+      const response = await getJson('/api/me', signal)
+      const currentUser = response.ok
+        ? ((await response.json()) as AuthUser)
+        : null
+      if (signal?.aborted) return
+      setUser(currentUser)
       sessionChecked.value = response.ok || response.status === 401
     } catch {
+      if (signal?.aborted) return
       user.value = null
       sessionChecked.value = false
     }

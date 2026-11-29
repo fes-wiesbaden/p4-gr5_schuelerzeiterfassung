@@ -66,32 +66,44 @@ export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 
 const storageKey = 'stundenplan-entwurf'
+let draftSession: string | undefined
 
-function restore(): TimetableDraft | undefined {
+export const timetableDraft = ref<TimetableDraft>()
+
+function restore(session: string): TimetableDraft | undefined {
   try {
     const stored = sessionStorage.getItem(storageKey)
-    return stored ? (JSON.parse(stored) as TimetableDraft) : undefined
+    const saved = stored
+      ? (JSON.parse(stored) as { session?: string; draft?: TimetableDraft })
+      : undefined
+    return saved?.session === session ? saved.draft : undefined
   } catch {
     return undefined
   }
 }
 
-// Der Entwurf lebt nur im Browser, bis die Übernahme bestätigt wird. Er
-// übersteht ein Neuladen der Seite, aber nicht das Schließen des Tabs
-export const timetableDraft = ref<TimetableDraft | undefined>(restore())
+function persist(draft?: TimetableDraft) {
+  try {
+    if (draft && draftSession)
+      sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({ session: draftSession, draft })
+      )
+    else sessionStorage.removeItem(storageKey)
+  } catch {
+    // Ohne Sitzungsspeicher bleibt der Entwurf bis zum Neuladen erhalten.
+  }
+}
 
-watch(
-  timetableDraft,
-  (draft) => {
-    try {
-      if (draft) sessionStorage.setItem(storageKey, JSON.stringify(draft))
-      else sessionStorage.removeItem(storageKey)
-    } catch {
-      // Ohne Sitzungsspeicher bleibt der Entwurf bis zum Neuladen erhalten
-    }
-  },
-  { deep: true }
-)
+// Ein Entwurf darf erst nach der serverseitigen Sitzungsprüfung angezeigt werden.
+export function setTimetableDraftSession(session?: string) {
+  if (session && session === draftSession) return
+  draftSession = session
+  timetableDraft.value = session ? restore(session) : undefined
+  if (!timetableDraft.value) persist()
+}
+
+watch(timetableDraft, persist, { deep: true })
 
 // Prüft Bildtyp und Größe schon im Browser, damit nichts Unnötiges hochlädt
 export function imageProblem(file: File): string {
@@ -164,7 +176,9 @@ const importErrors: Record<string, string> = {
   ROOM_ALREADY_ASSIGNED:
     'Ein Raum des neuen Plans ist in einem Unterrichtsblock der Klasse bereits durch eine andere Klasse belegt.',
   TIMETABLE_REUSE_NOT_ALLOWED:
-    'Der Stundenplan kollidiert mit der Planung einer anderen Klasse.'
+    'Der Stundenplan kollidiert mit der Planung einer anderen Klasse.',
+  TIMETABLE_DRAFT_SESSION_CHANGED:
+    'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.'
 }
 
 // Legt den geprüften Entwurf als neuen Stundenplan an – ganz oder gar nicht
@@ -184,13 +198,25 @@ export async function importTimetable(
   slots: ImportSlot[],
   schoolClass: ImportClass = null
 ): Promise<number> {
+  const session = draftSession
+  if (!session)
+    throw new TimetableImportError(
+      'Die Sitzung des Entwurfs ist abgelaufen.',
+      null
+    )
   const response = await postJson('/api/planning/timetables/import', {
     name,
     slots,
-    schoolClass
+    schoolClass,
+    draftSession: session
   })
   if (!response.ok) {
     const problem = await readProblem(response)
+    if (
+      problem.code === 'TIMETABLE_DRAFT_SESSION_CHANGED' &&
+      draftSession === session
+    )
+      setTimetableDraftSession()
     throw new TimetableImportError(
       apiErrorMessage(
         problem.code,

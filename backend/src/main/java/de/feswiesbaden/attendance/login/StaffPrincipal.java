@@ -1,11 +1,14 @@
 package de.feswiesbaden.attendance.login;
 
 import java.util.Collection;
+import java.util.UUID;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 
 public final class StaffPrincipal extends User {
   private final Long id;
+
+  private final UUID draftSession = UUID.randomUUID();
 
   public StaffPrincipal(
       Long id,
@@ -18,6 +21,11 @@ public final class StaffPrincipal extends User {
 
   public Long id() {
     return id;
+  }
+
+  /** Kennzeichnet die Anmeldung für Entwürfe im Browser, ohne die Sitzungs-ID offenzulegen */
+  public UUID draftSession() {
+    return draftSession;
   }
 
   @Override

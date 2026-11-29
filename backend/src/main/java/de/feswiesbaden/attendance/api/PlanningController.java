@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import de.feswiesbaden.attendance.api.StaffController.Created;
 import de.feswiesbaden.attendance.enums.Weekday;
+import de.feswiesbaden.attendance.login.StaffPrincipal;
 import de.feswiesbaden.attendance.service.BlockPlanService;
 import de.feswiesbaden.attendance.service.PlanningService;
 import de.feswiesbaden.attendance.service.PlanningService.CancellationOutcome;
@@ -23,8 +24,10 @@ import jakarta.validation.constraints.Positive;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -113,8 +116,14 @@ public class PlanningController {
 
   /** Legt einen neuen Stundenplan samt Unterrichtszeiten in einem Schritt an */
   @PostMapping("/timetables/import")
-  public Imported importTimetable(@RequestBody ImportRequest request) {
-    return imports.importTimetable(request.name(), request.slots(), request.schoolClass());
+  public Imported importTimetable(
+      @RequestBody ImportRequest request, @AuthenticationPrincipal StaffPrincipal staff) {
+    return imports.importTimetable(
+        request.name(),
+        request.slots(),
+        request.schoolClass(),
+        request.draftSession(),
+        staff.draftSession());
   }
 
   /** Fügt dem Stundenplan einen nicht überlappenden Slot hinzu */
@@ -197,7 +206,8 @@ public class PlanningController {
    * Enthält Namen und Unterrichtszeiten eines neu anzulegenden Stundenplans sowie optional die
    * Klasse, die ihn erhält
    */
-  public record ImportRequest(String name, List<ImportSlot> slots, ClassTarget schoolClass) {}
+  public record ImportRequest(
+      String name, List<ImportSlot> slots, ClassTarget schoolClass, UUID draftSession) {}
 
   /** Enthält den Namen eines Stundenplans */
   public record NameRequest(String name) {}

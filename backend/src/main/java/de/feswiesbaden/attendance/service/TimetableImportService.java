@@ -7,6 +7,7 @@ import de.feswiesbaden.attendance.service.TimetableService.ImportSlot;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -46,8 +47,16 @@ public class TimetableImportService {
    * Klasse erhält den Plan ab einem künftigen Tag; frühere Tage behalten ihren bisherigen Plan
    */
   @Transactional(isolation = Isolation.SERIALIZABLE)
-  public Imported importTimetable(String name, List<ImportSlot> slots, ClassTarget target) {
+  public Imported importTimetable(
+      String name,
+      List<ImportSlot> slots,
+      ClassTarget target,
+      UUID draftSession,
+      UUID currentSession) {
     authorization.requireAdministrator();
+    if (draftSession != null && !draftSession.equals(currentSession)) {
+      throw new IllegalStateException("TIMETABLE_DRAFT_SESSION_CHANGED");
+    }
     if (target == null) {
       return new Imported(timetables.importTimetable(name, slots, null, null, null), null);
     }
