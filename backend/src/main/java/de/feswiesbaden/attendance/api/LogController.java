@@ -7,6 +7,7 @@ import de.feswiesbaden.attendance.repository.LogRepository.Page;
 import de.feswiesbaden.attendance.repository.LogRepository.RawScanEntry;
 import de.feswiesbaden.attendance.service.LogService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -48,23 +49,28 @@ public class LogController {
       size = size == null ? 25 : size;
     }
 
+    /** Prüft die Reihenfolge, sobald beide Grenzen vorliegen */
+    @AssertTrue
+    public boolean isRangeValid() {
+      return from == null || to == null || from.isBefore(to);
+    }
+
     LogQuery toQuery(String sort) {
       return new LogQuery(from, to, search, sort, direction.equals("asc"), page, size);
     }
 
-    /** Der Suchbegriff kann eine UID sein und bleibt deshalb aus technischen Logs heraus */
+    /** Der Suchbegriff kann personenbezogen sein und bleibt aus technischen Logs heraus */
     @Override
     public String toString() {
       return "LogParams[page=" + page + "]";
     }
   }
 
-  /** Rohscans enthalten Kartenkennungen und werden deshalb nicht im Browser zwischengespeichert */
+  /** Rohscans werden wegen der personenbezogenen Zuordnung nicht zwischengespeichert */
   @GetMapping("/raw-scans")
   public ResponseEntity<Page<RawScanEntry>> rawScans(
       @Valid @ModelAttribute LogParams params,
-      @RequestParam(defaultValue = "scannedAt")
-          @Pattern(regexp = "scannedAt|rfidUid|student|classCode")
+      @RequestParam(defaultValue = "scannedAt") @Pattern(regexp = "scannedAt|student|classCode")
           String sort) {
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noStore())

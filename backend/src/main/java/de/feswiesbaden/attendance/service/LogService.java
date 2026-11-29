@@ -21,11 +21,11 @@ public class LogService {
     this.authorization = authorization;
   }
 
-  /** Liefert Rohscans aller Klassen für Lehrkräfte und Administratoren */
+  /** Beschränkt Rohscans für Lehrkräfte auf ihre zugeordneten Klassen */
   @Transactional(readOnly = true)
   public Page<RawScanEntry> rawScans(LogQuery query) {
-    authorization.currentStaff();
-    return logs.findRawScans(query);
+    var actor = authorization.currentStaff();
+    return logs.findRawScans(query, actor.id(), actor.administrator());
   }
 
   /** Liefert das Änderungsprotokoll ausschließlich für Administratoren */

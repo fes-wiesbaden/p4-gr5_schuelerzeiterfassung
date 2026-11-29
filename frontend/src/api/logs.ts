@@ -4,7 +4,6 @@ import { BERLIN } from './attendance'
 export interface RawScanEntry {
   scanId: string
   scannedAt: string
-  rfidUid: string
   student: string | null
   classCode: string | null
 }
@@ -33,7 +32,10 @@ export const EVENT_LABELS = {
   SCAN: 'Scan',
   STATUS_CHANGE: 'Statuskorrektur',
   DAILY_CLOSE: 'Tagesabschluss',
-  ACCOUNT_RESET: 'Kontenreset'
+  ACCOUNT_RESET: 'Kontenreset',
+  MANUAL_ABSENCE_MINUTES: 'Manuelle Fehlminuten',
+  LESSON_CANCELLATION: 'Unterrichtsausfall',
+  TIMED_EXCUSAL: 'Zeitlich befristete Entschuldigung'
 } as const
 
 export type AuditEventType = keyof typeof EVENT_LABELS

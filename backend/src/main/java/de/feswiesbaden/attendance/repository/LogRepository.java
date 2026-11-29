@@ -20,7 +20,6 @@ public class LogRepository {
   private static final Map<String, String> RAW_SCAN_SORT =
       Map.of(
           "scannedAt", "r.scanned_at",
-          "rfidUid", "r.rfid_uid",
           "student", "student_name",
           "classCode", "c.class_code");
 
@@ -28,9 +27,12 @@ public class LogRepository {
       Map.of(
           "occurredAt",
           "a.occurred_at",
-          // Alphabetisch nach Anzeigename: Kontenreset, Scan, Statuskorrektur, Tagesabschluss
+          // Alphabetisch nach den Anzeigenamen der Logs-Ansicht
           "eventType",
-          "FIELD(a.event_type, 'ACCOUNT_RESET', 'SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE')",
+          """
+              FIELD(a.event_type, 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'SCAN',
+                    'STATUS_CHANGE', 'DAILY_CLOSE', 'LESSON_CANCELLATION', 'TIMED_EXCUSAL')
+              """,
           "student",
           "student_name",
           "actor",
@@ -52,9 +54,10 @@ public class LogRepository {
        LEFT JOIN student s ON s.rfid_uid = r.rfid_uid
        LEFT JOIN school_class c ON c.id = s.school_class_id
        WHERE r.scanned_at >= ? AND r.scanned_at < ?
-         AND (? IS NULL OR CONCAT_WS(' | ', r.rfid_uid, %s, c.class_code) LIKE ?)
+         AND (? IS NULL OR CONCAT_WS(' | ', %s, c.class_code) LIKE ?)
+         AND %s
       """
-          .formatted(STUDENT_SEARCH);
+          .formatted(STUDENT_SEARCH, SchoolClassRepository.CLASS_ACCESS);
 
   private static final String AUDIT_FROM =
       """
@@ -80,7 +83,7 @@ public class LogRepository {
   /** Filter-, Sortier- und Seitenangaben einer Logabfrage */
   public record LogQuery(
       Instant from, Instant to, String search, String sort, boolean ascending, int page, int size) {
-    /** Der Suchbegriff kann eine UID sein und bleibt deshalb aus technischen Logs heraus */
+    /** Der Suchbegriff kann personenbezogen sein und bleibt aus technischen Logs heraus */
     @Override
     public String toString() {
       return "LogQuery[sort=" + sort + ", page=" + page + "]";
@@ -92,9 +95,8 @@ public class LogRepository {
   }
 
   /** Rohscan mit dem Schüler, dem die Karte aktuell zugeordnet ist */
-  public record RawScanEntry(
-      String scanId, Instant scannedAt, String rfidUid, String student, String classCode) {
-    /** Hält UID und Schülerdaten aus der Textdarstellung für technische Logs heraus */
+  public record RawScanEntry(String scanId, Instant scannedAt, String student, String classCode) {
+    /** Hält Schülerdaten aus der Textdarstellung für technische Logs heraus */
     @Override
     public String toString() {
       return "RawScanEntry[scanId=" + scanId + "]";
@@ -123,16 +125,15 @@ public class LogRepository {
   /** Eine Seite der Ergebnisse und die Gesamtzahl aller Treffer */
   public record Page<T>(List<T> items, long total) {}
 
-  /**
-   * Liefert Rohscans im Zeitraum. Suchbegriff und UID werden über den Setter gebunden, damit Spring
-   * sie nicht im JDBC-Trace ausgibt
-   */
-  public Page<RawScanEntry> findRawScans(LogQuery query) {
+  /** Liefert Rohscans zugänglicher Klassen und für Administratoren auch unzugeordnete Scans */
+  public Page<RawScanEntry> findRawScans(LogQuery query, Long staffId, boolean administrator) {
     var like = like(query.search());
-    var params = Arrays.<Object>asList(utc(query.from()), utc(query.to()), like, like);
+    var params =
+        Arrays.<Object>asList(
+            utc(query.from()), utc(query.to()), like, like, administrator, staffId, staffId);
     var items =
         jdbc.query(
-            "SELECT r.scan_id, r.scanned_at, r.rfid_uid, c.class_code,"
+            "SELECT r.scan_id, r.scanned_at, c.class_code,"
                 + " CONCAT(s.last_name, ', ', s.first_name) AS student_name"
                 + RAW_SCAN_FROM
                 + order(RAW_SCAN_SORT, query, "r.scan_id"),
@@ -141,7 +142,6 @@ public class LogRepository {
                 new RawScanEntry(
                     row.getString("scan_id"),
                     instant(row.getObject("scanned_at", LocalDateTime.class)),
-                    row.getString("rfid_uid"),
                     row.getString("student_name"),
                     row.getString("class_code")));
     return new Page<>(items, count(RAW_SCAN_FROM, params));

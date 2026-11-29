@@ -17,20 +17,11 @@ export const mainNavItems: NavItem[] = [
     routeName: 'planung',
     icon: 'pi-calendar'
   },
-  { label: 'Auswertungen', routeName: 'auswertungen', icon: 'pi-chart-bar' },
+  { label: 'CSV-Export', routeName: 'auswertungen', icon: 'pi-download' },
   { label: 'Logs', routeName: 'logs', icon: 'pi-list' }
 ]
 
 export const administrationNavItems: NavItem[] = [
   { label: 'Räume', routeName: 'raeume', icon: 'pi-building' },
-  {
-    label: 'Terminals',
-    routeName: 'terminals',
-    icon: 'pi-desktop'
-  },
-  {
-    label: 'Personal',
-    routeName: 'personal',
-    icon: 'pi-id-card'
-  }
+  { label: 'Lehrkräfte', routeName: 'personal', icon: 'pi-id-card' }
 ]

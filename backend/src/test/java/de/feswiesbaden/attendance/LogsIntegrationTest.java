@@ -52,7 +52,7 @@ class LogsIntegrationTest {
 
   /**
    * Ersetzt Rohscans und Protokoll der Fixture: drei Rohscans am 14.09., davon einer mit
-   * unbekannter Karte, und einer am Folgetag
+   * unbekannter Karte, einer aus einer anderen Klasse und einer am Folgetag
    */
   @BeforeEach
   void scans() {
@@ -64,7 +64,8 @@ class LogsIntegrationTest {
           ('00000000-0000-0000-0000-000000000001', 'TEST-UID-002', '2026-09-14 06:10:00'),
           ('00000000-0000-0000-0000-000000000002', 'UNBEKANNT-99', '2026-09-14 06:20:00'),
           ('00000000-0000-0000-0000-000000000003', 'TEST-UID-003', '2026-09-14 06:30:00'),
-          ('00000000-0000-0000-0000-000000000004', 'TEST-UID-002', '2026-09-15 06:10:00')
+          ('00000000-0000-0000-0000-000000000004', 'TEST-UID-002', '2026-09-15 06:10:00'),
+          ('00000000-0000-0000-0000-000000000005', 'TEST-UID-007', '2026-09-14 06:40:00')
         """);
     jdbc.update(
         """
@@ -100,18 +101,21 @@ class LogsIntegrationTest {
     }
   }
 
-  /** Lehrkräfte sehen alle Rohscans des Zeitraums inklusive unbekannter Karten */
+  /** Lehrkräfte sehen ausschließlich Rohscans autorisierter Klassen */
   @Test
-  void teacherSeesAllRawScansNewestFirst() throws Exception {
-    mvc.perform(get(RAW_SCANS).session(staffSession("test.teacher.b")))
+  void teacherSeesOnlyAccessibleRawScansNewestFirst() throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    mvc.perform(get(RAW_SCANS).session(teacher))
         .andExpect(status().isOk())
         .andExpect(header().string("Cache-Control", "no-store"))
-        .andExpect(jsonPath("$.total").value(3))
-        .andExpect(jsonPath("$.items[0].rfidUid").value("TEST-UID-003"))
+        .andExpect(jsonPath("$.total").value(2))
+        .andExpect(jsonPath("$.items[0].student").value("Statuswechsel, Test"))
         .andExpect(jsonPath("$.items[0].scannedAt").value("2026-09-14T06:30:00Z"))
-        .andExpect(jsonPath("$.items[1].student").doesNotExist())
-        .andExpect(jsonPath("$.items[2].student").value("Verspaetet, Test"))
-        .andExpect(jsonPath("$.items[2].classCode").value("26TEST-A"));
+        .andExpect(jsonPath("$.items[1].student").value("Verspaetet, Test"))
+        .andExpect(jsonPath("$.items[1].classCode").value("26TEST-A"));
+    mvc.perform(get(RAW_SCANS).param("search", "26TEST-B").session(teacher))
+        .andExpect(jsonPath("$.total").value(0))
+        .andExpect(jsonPath("$.items").isEmpty());
   }
 
   /** Suche nach Schülername, aufsteigende Sortierung und Seiten mit Gesamtzahl */
@@ -120,19 +124,25 @@ class LogsIntegrationTest {
     var admin = staffSession("test.admin");
     mvc.perform(get(RAW_SCANS).param("search", "Test Verspaetet").session(admin))
         .andExpect(jsonPath("$.total").value(1))
-        .andExpect(jsonPath("$.items[0].rfidUid").value("TEST-UID-002"));
-    mvc.perform(get(RAW_SCANS + "&sort=rfidUid&direction=asc&size=2&page=1").session(admin))
-        .andExpect(jsonPath("$.total").value(3))
+        .andExpect(jsonPath("$.items[0].student").value("Verspaetet, Test"));
+    mvc.perform(get(RAW_SCANS + "&sort=scannedAt&direction=asc&size=1&page=1").session(admin))
+        .andExpect(jsonPath("$.total").value(4))
         .andExpect(jsonPath("$.items.length()").value(1))
-        .andExpect(jsonPath("$.items[0].rfidUid").value("UNBEKANNT-99"));
+        .andExpect(jsonPath("$.items[0].scannedAt").value("2026-09-14T06:20:00Z"))
+        .andExpect(jsonPath("$.items[0].student").doesNotExist())
+        .andExpect(jsonPath("$.items[0].rfidUid").doesNotHaveJsonPath());
   }
 
   /** Weder Antwort noch gebundener Suchbegriff geben die UID in technischen Logs aus */
   @Test
   @ExtendWith({OutputCaptureExtension.class, RfidLoggingExtension.class})
   void keepsUidOutOfTechnicalLogs(CapturedOutput output) throws Exception {
-    mvc.perform(get(RAW_SCANS + "&search=TEST-UID-002").session(staffSession("test.admin")))
-        .andExpect(jsonPath("$.items[0].rfidUid").value("TEST-UID-002"));
+    var admin = staffSession("test.admin");
+    mvc.perform(get(RAW_SCANS).param("search", "TEST-UID-002").session(admin))
+        .andExpect(jsonPath("$.total").value(0));
+    mvc.perform(get(RAW_SCANS).param("search", "Verspaetet").session(admin))
+        .andExpect(jsonPath("$.total").value(1))
+        .andExpect(jsonPath("$.items[0].rfidUid").doesNotHaveJsonPath());
     assertThat(output.getAll()).doesNotContain("TEST-UID-002", "Verspaetet");
   }
 
@@ -185,6 +195,8 @@ class LogsIntegrationTest {
         "/api/logs/raw-scans" + RANGE + "&page=-1",
         "/api/logs/raw-scans?to=2026-09-15T00:00:00Z",
         "/api/logs/raw-scans?from=gestern&to=2026-09-15T00:00:00Z",
+        "/api/logs/raw-scans?from=2026-09-15T00:00:00Z&to=2026-09-14T00:00:00Z",
+        "/api/logs/audits?from=2026-09-14T00:00:00Z&to=2026-09-14T00:00:00Z",
         "/api/logs/audits" + RANGE + "&eventType=UNKNOWN"
       })
   void rejectsInvalidQueries(String url) throws Exception {
