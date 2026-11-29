@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { reactive, shallowReactive } from 'vue'
 import Column from 'primevue/column'
 import DataTable, {
   type DataTablePageEvent,
@@ -15,8 +15,8 @@ import Tabs from 'primevue/tabs'
 import LogFilterForm from '@/components/LogFilterForm.vue'
 import {
   STATUS_LABELS,
-  berlinDate,
   berlinInstant,
+  todayInBerlin,
   type AttendanceStatus
 } from '@/api/attendance'
 import {
@@ -30,6 +30,9 @@ import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const PAGE_SIZE = 25
+const today = todayInBerlin()
+const firstDay = new Date(today)
+firstDay.setUTCDate(firstDay.getUTCDate() - 6)
 
 const EVENT_OPTIONS = [
   { label: 'Alle', value: '' },
@@ -49,15 +52,14 @@ function utcInstant(local: string, addMinutes = 0): string {
 // Blättern und Sortieren verwenden die zuletzt abgeschickten Filter, nicht
 // halb ausgefüllte Eingabefelder
 function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
-  const weekAgo = berlinDate(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000))
   const input = reactive({
-    from: `${weekAgo}T00:00`,
-    to: `${berlinDate(new Date())}T23:59`,
+    from: `${firstDay.toISOString().slice(0, 10)}T00:00`,
+    to: `${today}T23:59`,
     search: '',
     eventType: ''
   })
   let applied = { ...input }
-  const state = reactive({
+  const state = shallowReactive({
     sortField: defaultSort,
     sortOrder: -1 as 1 | -1,
     first: 0,
@@ -71,7 +73,7 @@ function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
   // Nur die Antwort der neuesten Anfrage wird angezeigt
   let latest = 0
 
-  async function load() {
+  async function load(): Promise<void> {
     const request = ++latest
     state.loading = true
     state.error = ''
@@ -88,8 +90,14 @@ function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
         size: PAGE_SIZE
       })
       if (request !== latest) return
-      state.rows = page.items
       state.total = page.total
+      // Durch die automatische Löschung kann die angeforderte Seite entfallen.
+      if (state.first > 0 && state.first >= page.total) {
+        state.first =
+          Math.max(0, Math.ceil(page.total / PAGE_SIZE) - 1) * PAGE_SIZE
+        if (page.total > 0) return await load()
+      }
+      state.rows = page.items
     } catch {
       if (request === latest) {
         state.error = 'Einträge konnten nicht geladen werden.'
@@ -115,7 +123,9 @@ function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
   }
 
   function onPage(event: DataTablePageEvent) {
+    if (event.first === state.first || event.first >= state.total) return
     state.first = event.first
+    state.rows = []
     load()
   }
 
@@ -171,19 +181,19 @@ function signed(value: number): string {
   <section class="logs">
     <h1>Logs</h1>
 
-    <Tabs value="raw-scans" @update:value="openTab">
+    <Tabs class="logs__tabs" value="raw-scans" @update:value="openTab">
       <TabList>
         <Tab value="raw-scans">RawScans</Tab>
         <Tab v-if="auth.isAdmin" value="audits">Audit-Logs</Tab>
       </TabList>
-      <TabPanels>
+      <TabPanels class="logs__panels">
         <TabPanel value="raw-scans">
           <article class="logs__card">
             <LogFilterForm
               v-model:from="scans.input.from"
               v-model:to="scans.input.to"
               v-model:search="scans.input.search"
-              placeholder="Schüler, Klasse oder RFID-UID"
+              placeholder="Schüler oder Klasse"
               @submit="scans.filter"
             />
             <p
@@ -198,6 +208,7 @@ function signed(value: number): string {
               data-key="scanId"
               lazy
               paginator
+              :always-show-paginator="false"
               :rows="PAGE_SIZE"
               :first="scans.state.first"
               :total-records="scans.state.total"
@@ -213,7 +224,6 @@ function signed(value: number): string {
                   {{ formatDateTime(data.scannedAt) }}
                 </template>
               </Column>
-              <Column field="rfidUid" header="RFID-UID" sortable />
               <Column
                 field="student"
                 header="Schüler (aktuelle Karte)"
@@ -241,10 +251,11 @@ function signed(value: number): string {
               placeholder="Schüler, Klasse, Lehrkraft, Benutzername oder Raum"
               @submit="audits.filter"
             >
-              <label>
+              <label for="log-event">
                 <span>Ereignis</span>
                 <Select
                   v-model="audits.input.eventType"
+                  input-id="log-event"
                   :options="EVENT_OPTIONS"
                   option-label="label"
                   option-value="value"
@@ -263,6 +274,7 @@ function signed(value: number): string {
               data-key="id"
               lazy
               paginator
+              :always-show-paginator="false"
               :rows="PAGE_SIZE"
               :first="audits.state.first"
               :total-records="audits.state.total"
@@ -280,7 +292,7 @@ function signed(value: number): string {
               </Column>
               <Column field="eventType" header="Ereignis" sortable>
                 <template #body="{ data }">
-                  {{ EVENT_LABELS[data.eventType] }}
+                  {{ EVENT_LABELS[data.eventType as AuditEntry['eventType']] }}
                 </template>
               </Column>
               <Column field="actor" header="Ausgelöst von" sortable />
@@ -321,14 +333,34 @@ function signed(value: number): string {
   margin: 0;
 }
 
+.logs__tabs {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  --p-tabs-tablist-background: transparent;
+  --p-tabs-tablist-border-color: var(--line);
+  --p-tabs-tab-padding: 0.75rem clamp(0.375rem, 2vw, 1.25rem);
+}
+
+.logs__tabs :deep(.p-tab) {
+  min-height: 44px;
+}
+
+.logs__panels {
+  min-width: 0;
+  --p-tabs-tabpanel-background: transparent;
+  --p-tabs-tabpanel-padding: 0;
+}
+
 .logs__card {
   display: flex;
   flex-direction: column;
   gap: 16px;
   padding: 20px;
-  background: white;
+  min-width: 0;
+  background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius);
 }
 
 .logs__error {

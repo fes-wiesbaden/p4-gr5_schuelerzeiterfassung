@@ -11,9 +11,8 @@ const scans = {
     {
       scanId: 'a',
       scannedAt: '2026-09-14T06:30:00Z',
-      rfidUid: 'UNBEKANNT-99',
-      student: null,
-      classCode: null
+      student: 'Beispiel, Erika',
+      classCode: 'KL-A'
     }
   ],
   total: 1
@@ -91,13 +90,24 @@ describe('LogsView', () => {
 
     expect(wrapper.text()).toContain('RawScans')
     expect(wrapper.text()).not.toContain('Audit-Logs')
-    expect(wrapper.text()).toContain('Unbekannte Karte')
+    expect(wrapper.text()).toContain('Beispiel, Erika')
+    expect(wrapper.find('.p-paginator').exists()).toBe(false)
     expect(urls().map((url) => url.pathname)).toEqual(['/api/logs/raw-scans'])
     const params = urls()[0].searchParams
     expect(params.get('from')).toBe('2026-09-07T22:00:00.000Z')
     expect(params.get('to')).toBe('2026-09-14T22:00:00.000Z')
     expect(params.get('sort')).toBe('scannedAt')
     expect(params.get('direction')).toBe('desc')
+    wrapper.unmount()
+  })
+
+  it('beginnt nach der Zeitumstellung am richtigen Berliner Kalendertag', async () => {
+    // In Berlin ist es bereits der 4. April, 00:30 Uhr.
+    vi.setSystemTime(new Date('2026-04-03T22:30:00Z'))
+    const wrapper = await mountAs('lehrkraft')
+    const params = urls()[0].searchParams
+    expect(params.get('from')).toBe('2026-03-28T23:00:00.000Z')
+    expect(params.get('to')).toBe('2026-04-04T22:00:00.000Z')
     wrapper.unmount()
   })
 
@@ -120,21 +130,56 @@ describe('LogsView', () => {
   })
 
   it('sendet Suche und Sortierung an das Backend und beginnt wieder bei Seite 1', async () => {
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ...scans, total: 26 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [{ ...scans.items[0], scanId: 'b', student: 'Muster, Alex' }],
+          total: 26
+        })
+      )
     const wrapper = await mountAs('lehrkraft')
+    const pages = wrapper.findAll('.p-paginator-page')
+    expect(pages.map((page) => page.text())).toEqual(['1', '2'])
+    await pages[1].trigger('click')
+    await flushPromises()
+    expect(urls().at(-1)!.searchParams.get('page')).toBe('1')
+    expect(wrapper.text()).toContain('Muster, Alex')
+    expect(wrapper.text()).not.toContain('Beispiel, Erika')
+
     await wrapper.find('.log-filter__search input').setValue(' Erika ')
     await wrapper.find('form').trigger('submit')
     await flushPromises()
     expect(urls().at(-1)!.searchParams.get('search')).toBe('Erika')
+    expect(urls().at(-1)!.searchParams.get('page')).toBe('0')
+    expect(wrapper.find('.p-paginator').exists()).toBe(false)
 
     const header = wrapper
       .findAll('th')
-      .find((element) => element.text().includes('RFID-UID'))!
+      .find((element) => element.text().includes('Klasse'))!
     await header.trigger('click')
     await flushPromises()
     const params = urls().at(-1)!.searchParams
-    expect(params.get('sort')).toBe('rfidUid')
+    expect(params.get('sort')).toBe('classCode')
     expect(params.get('page')).toBe('0')
     expect(params.get('search')).toBe('Erika')
+    wrapper.unmount()
+  })
+
+  it('springt zu einer vorhandenen Seite zurück, wenn der letzte Treffer entfällt', async () => {
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ...scans, total: 26 }))
+      .mockResolvedValueOnce(Response.json({ items: [], total: 1 }))
+    const wrapper = await mountAs('lehrkraft')
+    await wrapper.findAll('.p-paginator-page')[1].trigger('click')
+    await flushPromises()
+    expect(urls().map((url) => url.searchParams.get('page'))).toEqual([
+      '0',
+      '1',
+      '0'
+    ])
+    expect(wrapper.text()).toContain('Beispiel, Erika')
+    expect(wrapper.find('.p-paginator').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -146,7 +191,7 @@ describe('LogsView', () => {
 
     const header = wrapper
       .findAll('th')
-      .find((element) => element.text().includes('RFID-UID'))!
+      .find((element) => element.text().includes('Klasse'))!
     await header.trigger('click')
     await flushPromises()
     expect(urls().at(-1)!.searchParams.has('search')).toBe(false)
@@ -174,7 +219,7 @@ describe('LogsView', () => {
     await wrapper.find('form').trigger('submit')
     const header = wrapper
       .findAll('th')
-      .find((element) => element.text().includes('RFID-UID'))!
+      .find((element) => element.text().includes('Klasse'))!
     await header.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('gültigen Zeitraum')
@@ -201,7 +246,7 @@ describe('LogsView', () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'))
     const header = wrapper
       .findAll('th')
-      .find((element) => element.text().includes('RFID-UID'))!
+      .find((element) => element.text().includes('Klasse'))!
     await header.trigger('click')
     await flushPromises()
     const [from, to] = wrapper.findAll('input[type="datetime-local"]')
@@ -223,11 +268,11 @@ describe('LogsView', () => {
     )
     const header = wrapper
       .findAll('th')
-      .find((element) => element.text().includes('RFID-UID'))!
+      .find((element) => element.text().includes('Klasse'))!
     await header.trigger('click')
     await header.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('Unbekannte Karte')
+    expect(wrapper.text()).toContain('Beispiel, Erika')
 
     answerSlowRequest(
       new Response(JSON.stringify({ items: [], total: 0 }), {
@@ -236,7 +281,7 @@ describe('LogsView', () => {
       })
     )
     await flushPromises()
-    expect(wrapper.text()).toContain('Unbekannte Karte')
+    expect(wrapper.text()).toContain('Beispiel, Erika')
     wrapper.unmount()
   })
 })
