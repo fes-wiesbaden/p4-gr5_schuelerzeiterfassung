@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, expect, it, vi } from 'vitest'
-import ReportsView from './ReportsView.vue'
+import CsvExportView from './CsvExportView.vue'
 import { loadData, postJson } from '@/api/client'
 
 vi.mock('@/api/client', () => ({ loadData: vi.fn(), postJson: vi.fn() }))
@@ -16,8 +16,10 @@ it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe heru
       { id: 1, classCode: '26A' },
       { id: 2, classCode: '26B' }
     ])
-    .mockResolvedValueOnce([{ id: 11, firstName: 'Ada', lastName: 'Muster' }])
-    .mockResolvedValueOnce([{ id: 21, firstName: 'Max', lastName: 'Muster' }])
+    .mockResolvedValueOnce([
+      { id: 11, classId: 1, firstName: 'Ada', lastName: 'Muster' },
+      { id: 21, classId: 2, firstName: 'Max', lastName: 'Muster' }
+    ])
   vi.mocked(postJson).mockImplementation(
     async () => new Response('Klasse;Name')
   )
@@ -31,7 +33,7 @@ it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe heru
       expect(this.download).toBe('anwesenheit.csv')
     })
 
-  const wrapper = mount(ReportsView)
+  const wrapper = mount(CsvExportView)
   await flushPromises()
   await wrapper.get('form').trigger('submit')
   await flushPromises()
@@ -53,6 +55,10 @@ it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe heru
     ['/api/attendance/export', { classes: { 1: [] } }],
     ['/api/attendance/export', { classes: { 1: [11] } }],
     ['/api/attendance/export', { classes: { 1: [11], 2: [21] } }]
+  ])
+  expect(vi.mocked(loadData).mock.calls).toEqual([
+    ['/api/classes'],
+    ['/api/students']
   ])
   expect(download).toHaveBeenCalledTimes(3)
   wrapper.unmount()
