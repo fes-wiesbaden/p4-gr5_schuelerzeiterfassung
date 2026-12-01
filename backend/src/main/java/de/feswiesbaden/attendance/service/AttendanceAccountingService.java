@@ -675,9 +675,7 @@ public class AttendanceAccountingService {
       throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
     }
     var deadlineId =
-        lock
-            ? deletionDates.getOrCreate(plan.endsOn()).getId()
-            : deletionDates.findId(plan.endsOn());
+        lock ? deletionDates.getOrCreate(plan.endsOn()).id() : deletionDates.findId(plan.endsOn());
     var account = accounting.findAccount(request.studentId(), request.classId(), lock).orElse(null);
     // Nach dem Warten auf die Sperren gilt die aktuelle Zeit
     now = now();
@@ -1348,7 +1346,7 @@ public class AttendanceAccountingService {
     if (!retained(plan, now) || date.isBefore(plan.startsOn()) || date.isAfter(plan.endsOn())) {
       throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
     }
-    var deadlineId = deletionDates.getOrCreate(plan.endsOn()).getId();
+    var deadlineId = deletionDates.getOrCreate(plan.endsOn()).id();
     var accounts = accounting.lockAccounts(classId);
     var histories = new ArrayList<History>();
     for (var account : accounts) {
@@ -1453,7 +1451,7 @@ public class AttendanceAccountingService {
                   }
                   var deadline = deletionDates.getOrCreate(plan.endsOn());
                   var accounts = accounting.lockAccounts(classId);
-                  return completeDays(plan, accounts, deadline.getId(), now());
+                  return completeDays(plan, accounts, deadline.id(), now());
                 });
       } catch (RuntimeException failure) {
         LOG.error(
@@ -1537,7 +1535,7 @@ public class AttendanceAccountingService {
     if (account == null || !retained(plan, now) || date.isBefore(berlinDate(account.createdAt()))) {
       return null;
     }
-    var history = history(plan, account, deadline.getId(), now);
+    var history = history(plan, account, deadline.id(), now);
     if (!date.isAfter(history.resetDay())) {
       return null;
     }
@@ -1551,7 +1549,7 @@ public class AttendanceAccountingService {
         plan,
         account,
         date,
-        deadline.getId(),
+        deadline.id(),
         slots,
         attendance,
         history.dayAudits(attendance),

@@ -1,7 +1,5 @@
 package de.feswiesbaden.attendance.repository;
 
-import de.feswiesbaden.attendance.entities.DeletionDate;
-import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -11,11 +9,8 @@ import org.springframework.stereotype.Repository;
 public class DeletionDateRepository {
   private final JdbcTemplate jdbc;
 
-  private final EntityManager entityManager;
-
-  public DeletionDateRepository(JdbcTemplate jdbc, EntityManager entityManager) {
+  public DeletionDateRepository(JdbcTemplate jdbc) {
     this.jdbc = jdbc;
-    this.entityManager = entityManager;
   }
 
   /** Liefert die ID des Löschdatums oder null, wenn es noch nicht angelegt ist */
@@ -34,12 +29,14 @@ public class DeletionDateRepository {
         deleteAfter);
     // Die sperrende Abfrage liest den aktuellen Datenstand statt eines älteren Transaktionsabbilds.
     // So wird auch ein parallel angelegtes Löschdatum gefunden (REPEATABLE READ)
-    return (DeletionDate)
-        entityManager
-            .createNativeQuery(
-                "SELECT id, delete_after FROM deletion_date WHERE delete_after = :date FOR UPDATE",
-                DeletionDate.class)
-            .setParameter("date", deleteAfter)
-            .getSingleResult();
+    Long id =
+        jdbc.queryForObject(
+            "SELECT id FROM deletion_date WHERE delete_after = ? FOR UPDATE",
+            Long.class,
+            deleteAfter);
+    return new DeletionDate(id, deleteAfter);
   }
+
+  /** Enthält ein wiederverwendbares Löschdatum für Anwesenheitsprotokolle */
+  public record DeletionDate(Long id, LocalDate deleteAfter) {}
 }

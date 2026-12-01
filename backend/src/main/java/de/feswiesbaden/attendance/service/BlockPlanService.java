@@ -1,6 +1,5 @@
 package de.feswiesbaden.attendance.service;
 
-import de.feswiesbaden.attendance.entities.BlockPlan;
 import de.feswiesbaden.attendance.repository.BlockPlanRepository;
 import java.time.LocalDate;
 import org.springframework.stereotype.Service;
@@ -41,13 +40,9 @@ public class BlockPlanService {
         || startsOn.isAfter(endsOn)) {
       throw new IllegalArgumentException("INVALID_BLOCK_PLAN");
     }
-    BlockPlan plan = new BlockPlan();
-    plan.setName(name.strip());
-    plan.setStartsOn(startsOn);
-    plan.setEndsOn(endsOn);
-    plans.insert(plan);
+    Long planId = plans.insert(name.strip(), startsOn, endsOn);
     deletionDates.getOrCreate(endsOn);
-    return plan.getId();
+    return planId;
   }
 
   /**

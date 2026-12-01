@@ -158,16 +158,16 @@ public class SchoolClassService {
     }
     var now = utc(clock.instant()).truncatedTo(ChronoUnit.SECONDS);
     attendance.requireNoRemainingSlots(plan, now);
-    if (attendance.completeDays(plan, accounts, deadline.getId(), now) > 0) {
+    if (attendance.completeDays(plan, accounts, deadline.id(), now) > 0) {
       accounts = accounting.lockAccounts(plan.classId());
     }
-    attendance.requireFullyAccounted(plan, accounts, deadline.getId(), now);
+    attendance.requireFullyAccounted(plan, accounts, deadline.id(), now);
     for (var account : accounts) {
-      accounting.reset(account, actorId, deadline.getId(), now);
+      accounting.reset(account, actorId, deadline.id(), now);
     }
     var today = berlinDate(now);
-    if (!today.isBefore(deadline.getDeleteAfter())) {
-      retention.deleteDueAccountResets(plan.classId(), deadline.getId(), today);
+    if (!today.isBefore(deadline.deleteAfter())) {
+      retention.deleteDueAccountResets(plan.classId(), deadline.id(), today);
     }
     return accounts.size();
   }
