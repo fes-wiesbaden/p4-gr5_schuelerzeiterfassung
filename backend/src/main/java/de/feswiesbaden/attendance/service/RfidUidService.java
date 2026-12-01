@@ -7,7 +7,6 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,16 +25,13 @@ public class RfidUidService {
   }
 
   /**
-   * Liefert Lehrkräften die RFID-Kartenzuordnungen der Schüler ihrer zugänglichen Klassen. Es gilt
-   * dieselbe Sichtbarkeit wie bei der Schülerliste
+   * Liefert die RFID-Kartenzuordnungen der Schüler. Es gilt dieselbe Sichtbarkeit wie bei der
+   * Schülerliste: Die Verwaltung sieht alle Klassen, Lehrkräfte nur ihre zugänglichen
    */
   @Transactional(readOnly = true)
-  public List<RfidAssignment> listForTeacher() {
+  public List<RfidAssignment> list() {
     var actor = authorization.currentStaff();
-    if (actor.administrator()) {
-      throw new AccessDeniedException("TEACHER_REQUIRED");
-    }
-    return students.findRfidAssignments(actor.id());
+    return students.findRfidAssignments(actor.administrator(), actor.id());
   }
 
   /**

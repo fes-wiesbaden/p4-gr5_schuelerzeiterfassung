@@ -197,8 +197,8 @@ onMounted(async () => {
     </template>
   </MasterDataList>
   <p v-if="createHint && !error" class="create-hint">{{ createHint }}</p>
-  <details v-if="!classPage && !auth.isAdmin && !loading" class="cards">
-    <summary>RFID-Karten deiner Klassen anzeigen</summary>
+  <details v-if="!classPage && !loading" class="cards">
+    <summary>RFID-Karten anzeigen</summary>
     <StudentRfidAssignments />
   </details>
 </template>

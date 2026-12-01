@@ -44,7 +44,7 @@ onMounted(async () => {
       :columns="columns"
       :rows="rows"
       row-key="studentId"
-      caption="Kartenzuordnungen deiner Klassen"
+      caption="Kartenzuordnungen"
     >
       <template #cell-studentName="{ row }">
         <RouterLink

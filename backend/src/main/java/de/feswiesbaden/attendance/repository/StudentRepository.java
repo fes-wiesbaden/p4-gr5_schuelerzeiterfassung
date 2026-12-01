@@ -66,11 +66,11 @@ public class StudentRepository {
   }
 
   /**
-   * Liefert die Zuordnungen vorhandener Karten mit Schülername und Klassenkürzel. Enthalten sind
-   * nur Schüler der Klassen, die die Lehrkraft als Klassenleitung oder über eine Lehrzuordnung
-   * sehen darf
+   * Liefert die Zuordnungen vorhandener Karten mit Schülername und Klassenkürzel. Die Verwaltung
+   * sieht alle Klassen, eine Lehrkraft nur die Klassen, die sie als Klassenleitung oder über eine
+   * Lehrzuordnung sehen darf
    */
-  public List<RfidAssignment> findRfidAssignments(Long teacherId) {
+  public List<RfidAssignment> findRfidAssignments(boolean administrator, Long staffId) {
     return jdbc.query(
         "SELECT s.id, CONCAT(s.last_name, ', ', s.first_name) AS student_name,"
             + " c.class_code, s.rfid_uid"
@@ -84,10 +84,9 @@ public class StudentRepository {
                 row.getString("student_name"),
                 row.getString("class_code"),
                 row.getString("rfid_uid")),
-        // Die Übersicht gibt es nur für Lehrkräfte; sie sehen nur ihre eigenen Klassen
-        false,
-        teacherId,
-        teacherId);
+        administrator,
+        staffId,
+        staffId);
   }
 
   /** Liest Namen und Anlagezeitpunkt der Schüler für die Anwesenheitsliste */
