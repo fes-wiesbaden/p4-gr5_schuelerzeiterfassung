@@ -84,7 +84,7 @@ class AttendanceJobsTest {
     jobs.closeDays();
     verify(accounting, times(2)).closeDueDays();
     assertThat(output.getAll())
-        .contains("DAILY_CLOSE_FAILED", "DAILY_CLOSE changedDays=3")
+        .contains("DAILY_CLOSE_FAILED type=IllegalStateException", "DAILY_CLOSE changedDays=3")
         .doesNotContain("TEST-UID-PRIVATE");
   }
 }

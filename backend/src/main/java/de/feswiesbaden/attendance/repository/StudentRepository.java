@@ -2,7 +2,6 @@ package de.feswiesbaden.attendance.repository;
 
 import de.feswiesbaden.attendance.entities.SchoolClass;
 import de.feswiesbaden.attendance.entities.Student;
-import de.feswiesbaden.attendance.service.StudentService.StudentView;
 import jakarta.persistence.EntityManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -85,6 +84,7 @@ public class StudentRepository {
                 row.getString("student_name"),
                 row.getString("class_code"),
                 row.getString("rfid_uid")),
+        // Die Übersicht gibt es nur für Lehrkräfte; sie sehen nur ihre eigenen Klassen
         false,
         teacherId,
         teacherId);
@@ -179,6 +179,22 @@ public class StudentRepository {
         row.getInt("unexcused_partial"),
         row.getInt("excused_partial"));
   }
+
+  /** Enthält sichtbare Schülerstammdaten, Klasse, Minutenkonten und Zeugniswerte */
+  public record StudentView(
+      Long id,
+      String firstName,
+      String lastName,
+      LocalDate birthDate,
+      Long classId,
+      int unexcusedMinutes,
+      int excusedMinutes,
+      int unexcusedDays,
+      int excusedDays,
+      int unexcusedHours,
+      int excusedHours,
+      int unexcusedPartialMinutes,
+      int excusedPartialMinutes) {}
 
   /** Enthält die Schülerdaten für die Zuordnung zur Tagesanwesenheit */
   public record AttendanceStudent(

@@ -62,7 +62,7 @@ class TerminalProxyAuthenticationTest {
   private void rejects(TerminalProxyAuthentication adapter, MockHttpServletRequest request) {
     assertThatThrownBy(() -> adapter.verifiedSubject(request))
         .isInstanceOf(AccessDeniedException.class)
-        .hasMessage("SCAN_REJECTED");
+        .hasMessage("TERMINAL_NOT_VERIFIED");
   }
 
   /** Erstellt eine Testanfrage mit den angegebenen Proxy-Headern */

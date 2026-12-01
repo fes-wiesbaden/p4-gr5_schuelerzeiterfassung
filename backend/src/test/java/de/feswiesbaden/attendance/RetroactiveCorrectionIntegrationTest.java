@@ -2,54 +2,28 @@ package de.feswiesbaden.attendance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import de.feswiesbaden.attendance.login.StaffPrincipal;
-import jakarta.servlet.http.Cookie;
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Prüft rückwirkende Statuskorrekturen der Lehrkraft am Folgetag über HTTP (Issue #45): Ablehnung
- * fremder Klassen ohne Nebenwirkungen, vollständiges Protokoll, Sperre nach dem Kontenreset und
- * Anmeldepflicht. Korrekturen am selben Tag prüft AttendanceAccountingIntegrationTest
+ * fremder Klassen ohne Nebenwirkungen, vollständiges Protokoll und Sperre nach dem Kontenreset.
+ * Korrekturen am selben Tag prüft AttendanceAccountingIntegrationTest, die Anmeldepflicht aller
+ * API-Pfade LoginSessionIntegrationTest
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Testcontainers
 @Sql("/fixtures/attendance.sql")
-class RetroactiveCorrectionIntegrationTest {
+class RetroactiveCorrectionIntegrationTest extends IntegrationTestBase {
   private static final String CLASS_DAY = "/api/classes/1/attendance?date=2026-09-14";
 
   private static final String TARGET_STUDENT = "$[?(@.studentId == 1)]";
@@ -67,48 +41,13 @@ class RetroactiveCorrectionIntegrationTest {
       {"status":"ANWESEND","occurredAt":"2026-09-14T05:45:00Z"}
       """;
 
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
-
-  @Autowired JdbcTemplate jdbc;
-
-  @Autowired MockMvc mvc;
-
-  @MockitoBean Clock clock;
-
   /** Leert die Tagesabrechnung und setzt die Testuhr auf Dienstag, 15.09.2026, nach Montag */
   @BeforeEach
   void prepare() {
     jdbc.update("DELETE FROM attendance_audit");
     jdbc.update("DELETE FROM attendance");
     jdbc.update("UPDATE student SET unexcused_minutes_account = 0, excused_minutes_account = 0");
-    when(clock.instant()).thenReturn(Instant.parse("2026-09-15T06:00:00Z"));
-    when(clock.getZone()).thenReturn(ZoneOffset.UTC);
-    when(clock.withZone(any()))
-        .thenAnswer(invocation -> Clock.fixed(clock.instant(), invocation.getArgument(0)));
-  }
-
-  /** Entfernt die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
-  @AfterEach
-  void cleanup() {
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
+    setTime("2026-09-15T06:00:00Z");
   }
 
   /**
@@ -226,12 +165,6 @@ class RetroactiveCorrectionIntegrationTest {
     assertThat(history()).isEqualTo(before);
   }
 
-  /** Die Statuskorrektur ist nur mit Anmeldung erreichbar */
-  @Test
-  void requiresAuthenticationForCorrections() throws Exception {
-    write(post(CORRECTION), new MockHttpSession(), EXCUSE).andExpect(status().isUnauthorized());
-  }
-
   /**
    * Liefert Anwesenheiten, Protokoll und Schüler mit Minutenkonten für Vorher-nachher-Vergleiche
    */
@@ -240,36 +173,5 @@ class RetroactiveCorrectionIntegrationTest {
         jdbc.queryForList("SELECT * FROM attendance ORDER BY id"),
         jdbc.queryForList("SELECT * FROM attendance_audit ORDER BY id"),
         jdbc.queryForList("SELECT * FROM student ORDER BY id"));
-  }
-
-  /** Erstellt eine Sitzung des angegebenen Testmitarbeiters */
-  private MockHttpSession staffSession(String username) {
-    var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(
-        UsernamePasswordAuthenticationToken.authenticated(
-            new StaffPrincipal(
-                jdbc.queryForObject("SELECT id FROM staff WHERE username=?", Long.class, username),
-                username,
-                "unused",
-                List.of()),
-            null,
-            List.of()));
-    var session = new MockHttpSession();
-    session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
-    return session;
-  }
-
-  /** Führt einen Schreibzugriff mit Sitzung und passendem CSRF-Token aus */
-  private ResultActions write(
-      MockHttpServletRequestBuilder request, MockHttpSession session, String body)
-      throws Exception {
-    String token = "test-csrf-token";
-    return mvc.perform(
-        request
-            .session(session)
-            .cookie(new Cookie("XSRF-TOKEN", token))
-            .header("X-XSRF-TOKEN", token)
-            .contentType(MediaType.APPLICATION_JSON)
-            .content(body));
   }
 }

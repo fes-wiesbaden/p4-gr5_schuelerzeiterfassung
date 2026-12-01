@@ -57,7 +57,6 @@ public class PlanningController {
 
   private final TimetableImportService imports;
 
-  /** Übernimmt die Services für Übersicht, Stundenpläne, Import, Blockpläne und Klassen */
   public PlanningController(
       PlanningService planning,
       TimetableService timetables,

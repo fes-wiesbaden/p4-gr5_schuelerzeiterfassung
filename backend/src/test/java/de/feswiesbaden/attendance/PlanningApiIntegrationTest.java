@@ -20,64 +20,35 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import de.feswiesbaden.attendance.dtos.RawScanDTO;
 import de.feswiesbaden.attendance.enums.ScanResult;
 import de.feswiesbaden.attendance.enums.Weekday;
-import de.feswiesbaden.attendance.login.StaffPrincipal;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService;
+import de.feswiesbaden.attendance.service.AttendanceAccountingService.ScanRequest;
 import de.feswiesbaden.attendance.service.BlockPlanService;
-import de.feswiesbaden.attendance.service.CodexRunner;
 import de.feswiesbaden.attendance.service.SchoolClassService;
 import de.feswiesbaden.attendance.service.TimetableService;
-import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.mock.web.MockMultipartFile;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Prüft die Stunden- und Blockplanung (Issue #40): die Planungs-API mit Rechten, Fehlercodes und
  * gespeicherten Planungsdaten sowie Raumkonflikte und Stundenplan-Wiederverwendung direkt über die
  * Services
  */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Testcontainers
 @Sql("/fixtures/attendance.sql")
-class PlanningApiIntegrationTest {
-  @Container @ServiceConnection
-  static MySQLContainer<?> mysql =
-      new MySQLContainer<>("mysql:8.0").withUrlParam("connectionTimeZone", "UTC");
-
-  @Autowired JdbcTemplate jdbc;
-
-  @Autowired MockMvc mvc;
+class PlanningApiIntegrationTest extends IntegrationTestBase {
 
   @Autowired AttendanceAccountingService accounting;
 
@@ -86,10 +57,6 @@ class PlanningApiIntegrationTest {
   @Autowired BlockPlanService plans;
 
   @Autowired SchoolClassService classes;
-
-  @MockitoBean Clock clock;
-
-  @MockitoBean CodexRunner codex;
 
   private MockHttpSession admin;
 
@@ -101,33 +68,6 @@ class PlanningApiIntegrationTest {
     admin = staffSession("test.admin");
     teacher = staffSession("test.teacher.a");
     setTime("2026-09-14T08:45:00Z");
-    when(clock.withZone(any()))
-        .thenAnswer(invocation -> Clock.fixed(clock.instant(), invocation.getArgument(0)));
-  }
-
-  /** Entfernt den Sicherheitskontext und die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
-  @AfterEach
-  void cleanup() {
-    SecurityContextHolder.clearContext();
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
   }
 
   /** Nur Administratoren erhalten die Übersicht mit Slots, Blöcken, Zuordnungen und Löschdatum */
@@ -171,11 +111,11 @@ class PlanningApiIntegrationTest {
   /** Lehrkräfte dürfen keine Pläne anlegen */
   @Test
   void rejectsPlanCreationByTeachers() throws Exception {
-    write("/api/planning/timetables", teacher, "{\"name\":\"Fremd\"}")
+    write(post("/api/planning/timetables"), teacher, "{\"name\":\"Fremd\"}")
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("ADMINISTRATOR_REQUIRED"));
     write(
-            "/api/planning/block-plans",
+            post("/api/planning/block-plans"),
             teacher,
             "{\"name\":\"Fremd\",\"startsOn\":\"2027-01-01\",\"endsOn\":\"2027-06-30\"}")
         .andExpect(status().isForbidden());
@@ -186,27 +126,28 @@ class PlanningApiIntegrationTest {
   /** Legt Stundenplan und Slots an und lehnt Überschneidungen und ungültige Eingaben ab */
   @Test
   void createsTimetablesAndRejectsOverlappingSlots() throws Exception {
-    Long timetableId = createdId(write("/api/planning/timetables", admin, "{\"name\":\" Neu \"}"));
+    Long timetableId =
+        createdId(write(post("/api/planning/timetables"), admin, "{\"name\":\" Neu \"}"));
     String slots = "/api/planning/timetables/" + timetableId + "/slots";
     write(
-            slots,
+            post(slots),
             admin,
             "{\"weekday\":\"DIENSTAG\",\"startsAt\":\"07:30\",\"endsAt\":\"09:00\",\"roomId\":1}")
         .andExpect(status().isCreated());
     write(
-            slots,
+            post(slots),
             admin,
             "{\"weekday\":\"DIENSTAG\",\"startsAt\":\"08:45\",\"endsAt\":\"10:00\",\"roomId\":2}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("OVERLAPPING_TIMETABLE_SLOT"));
     write(
-            slots,
+            post(slots),
             admin,
             "{\"weekday\":\"DIENSTAG\",\"startsAt\":\"10:00\",\"endsAt\":\"09:00\",\"roomId\":1}")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE_SLOT"));
     write(
-            slots,
+            post(slots),
             admin,
             "{\"weekday\":\"SAMSTAG\",\"startsAt\":\"07:30\",\"endsAt\":\"09:00\",\"roomId\":1}")
         .andExpect(status().isBadRequest())
@@ -233,14 +174,14 @@ class PlanningApiIntegrationTest {
         """;
     var tuesday = "$.timetables[0].slots[?(@.weekday == 'DIENSTAG')]";
     write(
-            "/api/planning/timetables/1/slots",
+            post("/api/planning/timetables/1/slots"),
             admin,
             slot.replace("\"teacherId\":1", "\"teacherId\":3"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE_SLOT"));
-    write("/api/planning/timetables/1/slots", admin, slot.replace(" Mathe ", "x".repeat(81)))
+    write(post("/api/planning/timetables/1/slots"), admin, slot.replace(" Mathe ", "x".repeat(81)))
         .andExpect(status().isBadRequest());
-    Long slotId = createdId(write("/api/planning/timetables/1/slots", admin, slot));
+    Long slotId = createdId(write(post("/api/planning/timetables/1/slots"), admin, slot));
 
     mvc.perform(get("/api/planning").session(admin))
         .andExpect(
@@ -306,22 +247,22 @@ class PlanningApiIntegrationTest {
 
     mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(valid))
         .andExpect(status().isForbidden());
-    write(path, admin, valid.replace("09:15", "08:00"))
+    write(post(path), admin, valid.replace("09:15", "08:00"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("OVERLAPPING_TIMETABLE_SLOT"))
         .andExpect(jsonPath("$.slotIndex").value(1));
-    write(path, admin, valid.replace("\"roomId\":2", "\"roomId\":99"))
+    write(post(path), admin, valid.replace("\"roomId\":2", "\"roomId\":99"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE_SLOT"))
         .andExpect(jsonPath("$.slotIndex").value(1));
-    write(path, admin, valid.replace("\"teacherId\":2", "\"teacherId\":3"))
+    write(post(path), admin, valid.replace("\"teacherId\":2", "\"teacherId\":3"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.slotIndex").value(0));
-    write(path, admin, "{\"name\":\"Leer\",\"slots\":[]}")
+    write(post(path), admin, "{\"name\":\"Leer\",\"slots\":[]}")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE_SLOT"))
         .andExpect(jsonPath("$.slotIndex").isEmpty());
-    write(path, admin, valid.replace(" Import ", " "))
+    write(post(path), admin, valid.replace(" Import ", " "))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE"));
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM timetable", Integer.class))
@@ -329,7 +270,7 @@ class PlanningApiIntegrationTest {
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM timetable_slot", Integer.class))
         .isEqualTo(slotsBefore);
 
-    write(path, teacher, valid)
+    write(post(path), teacher, valid)
         .andExpect(status().isForbidden())
         .andExpect(jsonPath("$.code").value("ADMINISTRATOR_REQUIRED"));
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM timetable", Integer.class))
@@ -342,7 +283,7 @@ class PlanningApiIntegrationTest {
                 .getContentAsString(),
             "$.draftSession");
     write(
-            path,
+            post(path),
             admin,
             valid.replace(
                 "{\"name\":", "{\"draftSession\":\"" + UUID.randomUUID() + "\",\"name\":"))
@@ -353,7 +294,7 @@ class PlanningApiIntegrationTest {
     long id =
         number(
             write(
-                    path,
+                    post(path),
                     admin,
                     valid.replace("{\"name\":", "{\"draftSession\":\"" + session + "\",\"name\":"))
                 .andExpect(status().isOk()),
@@ -382,14 +323,14 @@ class PlanningApiIntegrationTest {
          "schoolClass":{"classCode":"26NEU","classTeacherId":2,"blockPlanId":1}}
         """;
     int timetablesBefore = jdbc.queryForObject("SELECT COUNT(*) FROM timetable", Integer.class);
-    write(path, admin, body.replace("\"roomId\":1", "\"roomId\":99"))
+    write(post(path), admin, body.replace("\"roomId\":1", "\"roomId\":99"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.slotIndex").value(0));
-    write(path, admin, body.replace("26NEU", "26TEST-A"))
+    write(post(path), admin, body.replace("26NEU", "26TEST-A"))
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CLASS_CODE_ALREADY_EXISTS"))
         .andExpect(jsonPath("$.slotIndex").isEmpty());
-    write(path, admin, body.replace("\"classTeacherId\":2", "\"classTeacherId\":3"))
+    write(post(path), admin, body.replace("\"classTeacherId\":2", "\"classTeacherId\":3"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_CLASS"));
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM timetable", Integer.class))
@@ -399,7 +340,7 @@ class PlanningApiIntegrationTest {
                 "SELECT COUNT(*) FROM school_class WHERE class_code = '26NEU'", Integer.class))
         .isZero();
 
-    var imported = write(path, admin, body).andExpect(status().isOk());
+    var imported = write(post(path), admin, body).andExpect(status().isOk());
     long id = number(imported, "$.id");
     long classId = number(imported, "$.classId");
     assertThat(
@@ -428,16 +369,17 @@ class PlanningApiIntegrationTest {
     accounting.closeDueDays();
     assertThat(account(1)).isEqualTo(180);
 
-    write(path, admin, body.replace("2026-09-16", "2026-09-15"))
+    write(post(path), admin, body.replace("2026-09-16", "2026-09-15"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE_VALID_FROM"));
-    write(path, admin, body.replace("\"id\":1", "\"id\":99")).andExpect(status().isNotFound());
+    write(post(path), admin, body.replace("\"id\":1", "\"id\":99"))
+        .andExpect(status().isNotFound());
     assertThat(
             jdbc.queryForObject("SELECT timetable_id FROM school_class WHERE id = 1", Long.class))
         .isEqualTo(1L);
     long id =
         number(
-            write(path, admin, body)
+            write(post(path), admin, body)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.classId").value(1)),
             "$.id");
@@ -457,7 +399,7 @@ class PlanningApiIntegrationTest {
     // Ein bereits abgerechneter Tag rechnet auch bei erneuter Abrechnung mit dem alten Plan
     accounting.closeDueDays();
     assertThat(account(1)).isEqualTo(180);
-    write(cancellation, admin, "{\"date\":\"2026-09-14\",\"startsAt\":\"09:15\"}")
+    write(post(cancellation), admin, "{\"date\":\"2026-09-14\",\"startsAt\":\"09:15\"}")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.changed").value(true));
     assertThat(account(1)).isEqualTo(90);
@@ -484,10 +426,12 @@ class PlanningApiIntegrationTest {
             + " VALUES (9, 1, '2026-09-28', '2026-10-02')");
     jdbc.update(
         "INSERT INTO class_block_assignment (school_class_id, block_assignment_id) VALUES (3, 9)");
-    write(path, admin, body.replace("2026-09-25", "2026-09-20"))
+    write(post(path), admin, body.replace("2026-09-25", "2026-09-20"))
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_TIMETABLE_VALID_FROM"));
-    write(path, admin, body).andExpect(status().isOk()).andExpect(jsonPath("$.classId").value(3));
+    write(post(path), admin, body)
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.classId").value(3));
 
     mvc.perform(get("/api/planning/classes/3/week?date=2026-09-21").session(teacher))
         .andExpect(jsonPath("$[0].lessons[*].startsAt", contains("11:00:00")));
@@ -497,7 +441,7 @@ class PlanningApiIntegrationTest {
         .andExpect(jsonPath("$[0].lessons[*].startsAt", contains("07:30:00", "09:15:00")));
 
     // Eine zweite befristete Zuordnung ersetzt die erste im überlappenden Zeitraum
-    write(path, admin, body.replace("11:00", "13:00").replace("12:30", "14:00"))
+    write(post(path), admin, body.replace("11:00", "13:00").replace("12:30", "14:00"))
         .andExpect(status().isOk());
     mvc.perform(get("/api/planning/classes/3/week?date=2026-09-21").session(teacher))
         .andExpect(jsonPath("$[0].lessons[*].startsAt", contains("13:00:00")));
@@ -614,10 +558,10 @@ class PlanningApiIntegrationTest {
     Long blockId =
         createdId(
             write(
-                "/api/planning/block-plans/1/blocks",
+                post("/api/planning/block-plans/1/blocks"),
                 admin,
                 "{\"startsOn\":\"2026-10-05\",\"endsOn\":\"2026-10-16\"}"));
-    write("/api/planning/classes/1/blocks", admin, "{\"blockId\":" + blockId + "}")
+    write(post("/api/planning/classes/1/blocks"), admin, "{\"blockId\":" + blockId + "}")
         .andExpect(status().isNoContent());
 
     setTime("2026-10-05T05:45:00Z");
@@ -727,7 +671,7 @@ class PlanningApiIntegrationTest {
     Long planId =
         createdId(
             write(
-                "/api/planning/block-plans",
+                post("/api/planning/block-plans"),
                 admin,
                 "{\"name\":\"Folgeplan\",\"startsOn\":\"2027-01-01\",\"endsOn\":\"2027-07-15\"}"));
     assertThat(
@@ -736,15 +680,15 @@ class PlanningApiIntegrationTest {
                 Integer.class))
         .isEqualTo(1);
     String blocks = "/api/planning/block-plans/" + planId + "/blocks";
-    write(blocks, admin, "{\"startsOn\":\"2027-01-11\",\"endsOn\":\"2027-01-22\"}")
+    write(post(blocks), admin, "{\"startsOn\":\"2027-01-11\",\"endsOn\":\"2027-01-22\"}")
         .andExpect(status().isCreated());
-    write(blocks, admin, "{\"startsOn\":\"2027-01-22\",\"endsOn\":\"2027-01-29\"}")
+    write(post(blocks), admin, "{\"startsOn\":\"2027-01-22\",\"endsOn\":\"2027-01-29\"}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("OVERLAPPING_BLOCK_ASSIGNMENT"));
-    write(blocks, admin, "{\"startsOn\":\"2027-07-12\",\"endsOn\":\"2027-07-19\"}")
+    write(post(blocks), admin, "{\"startsOn\":\"2027-07-12\",\"endsOn\":\"2027-07-19\"}")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_BLOCK_ASSIGNMENT"));
-    write(blocks, admin, "{\"startsOn\":\"2026-12-28\",\"endsOn\":\"2027-01-08\"}")
+    write(post(blocks), admin, "{\"startsOn\":\"2026-12-28\",\"endsOn\":\"2027-01-08\"}")
         .andExpect(status().isBadRequest())
         .andExpect(jsonPath("$.code").value("INVALID_BLOCK_ASSIGNMENT"));
     assertThat(
@@ -754,7 +698,7 @@ class PlanningApiIntegrationTest {
                 planId))
         .isEqualTo(1);
     write(
-            "/api/planning/block-plans",
+            post("/api/planning/block-plans"),
             admin,
             "{\"name\":\"Falsch\",\"startsOn\":\"2027-02-01\",\"endsOn\":\"2027-01-01\"}")
         .andExpect(status().isBadRequest())
@@ -767,24 +711,24 @@ class PlanningApiIntegrationTest {
     Long foreignPlan =
         createdId(
             write(
-                "/api/planning/block-plans",
+                post("/api/planning/block-plans"),
                 admin,
                 "{\"name\":\"Fremd\",\"startsOn\":\"2027-01-01\",\"endsOn\":\"2027-06-30\"}"));
     Long foreignBlock =
         createdId(
             write(
-                "/api/planning/block-plans/" + foreignPlan + "/blocks",
+                post("/api/planning/block-plans/" + foreignPlan + "/blocks"),
                 admin,
                 "{\"startsOn\":\"2027-01-11\",\"endsOn\":\"2027-01-15\"}"));
-    write("/api/planning/classes/1/blocks", admin, "{\"blockId\":" + foreignBlock + "}")
+    write(post("/api/planning/classes/1/blocks"), admin, "{\"blockId\":" + foreignBlock + "}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("BLOCK_ASSIGNMENT_BELONGS_TO_ANOTHER_PLAN"));
-    write("/api/planning/classes/1/blocks", admin, "{\"blockId\":1}")
+    write(post("/api/planning/classes/1/blocks"), admin, "{\"blockId\":1}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("BLOCK_ALREADY_ASSIGNED"));
-    write("/api/planning/classes/1/blocks", teacher, "{\"blockId\":2}")
+    write(post("/api/planning/classes/1/blocks"), teacher, "{\"blockId\":2}")
         .andExpect(status().isForbidden());
-    write("/api/planning/classes/999/blocks", admin, "{\"blockId\":2}")
+    write(post("/api/planning/classes/999/blocks"), admin, "{\"blockId\":2}")
         .andExpect(status().isNotFound());
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM class_block_assignment", Integer.class))
         .isEqualTo(3);
@@ -793,7 +737,7 @@ class PlanningApiIntegrationTest {
   /** Ordnet einer Klasse einen freien Block ihres aktuellen Plans zu */
   @Test
   void assignsAFreeBlockOfTheCurrentPlan() throws Exception {
-    write("/api/planning/classes/2/blocks", admin, "{\"blockId\":2}")
+    write(post("/api/planning/classes/2/blocks"), admin, "{\"blockId\":2}")
         .andExpect(status().isNoContent());
     assertThat(
             jdbc.queryForList(
@@ -809,20 +753,20 @@ class PlanningApiIntegrationTest {
     Long next =
         createdId(
             write(
-                "/api/planning/block-plans",
+                post("/api/planning/block-plans"),
                 admin,
                 "{\"name\":\"Folgeplan\",\"startsOn\":\"2027-01-01\",\"endsOn\":\"2027-12-31\"}"));
     String change = "/api/planning/classes/1/block-plan-change";
     String body = "{\"expectedBlockPlanId\":1,\"nextBlockPlanId\":" + next + "}";
-    write(change, teacher, body)
+    write(post(change), teacher, body)
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CURRENT_PLAN_NOT_FINISHED"));
     setTime("2027-02-01T12:00:00Z");
-    write(change, staffSession("test.teacher.b"), body).andExpect(status().isNotFound());
-    write(change, teacher, "{\"expectedBlockPlanId\":999,\"nextBlockPlanId\":" + next + "}")
+    write(post(change), staffSession("test.teacher.b"), body).andExpect(status().isNotFound());
+    write(post(change), teacher, "{\"expectedBlockPlanId\":999,\"nextBlockPlanId\":" + next + "}")
         .andExpect(status().isConflict())
         .andExpect(jsonPath("$.code").value("CLASS_PLAN_CHANGED"));
-    write(change, teacher, body).andExpect(status().isNoContent());
+    write(post(change), teacher, body).andExpect(status().isNoContent());
     assertThat(
             jdbc.queryForObject("SELECT block_plan_id FROM school_class WHERE id = 1", Long.class))
         .isEqualTo(next);
@@ -1007,7 +951,7 @@ class PlanningApiIntegrationTest {
    * Block 1 und legt einen freien Raum 90 an. So beginnen neue Slots am 14.09.2026
    */
   private void signInBeforeFirstBlock() {
-    SecurityContextHolder.getContext().setAuthentication(authentication("test.admin"));
+    signIn("test.admin");
     setTime("2026-09-13T18:00:00Z");
     jdbc.update("INSERT INTO room (id, room_number) VALUES (90, 'KONFLIKT-R90')");
   }
@@ -1016,7 +960,7 @@ class PlanningApiIntegrationTest {
   private ScanResult scan(int terminal, String at) {
     return accounting.recordScan(
         "CN=terminal-" + terminal,
-        new RawScanDTO(UUID.randomUUID(), "TEST-UID-006", terminal, Instant.parse(at)),
+        new ScanRequest(UUID.randomUUID(), "TEST-UID-006", terminal, Instant.parse(at)),
         clock.instant());
   }
 
@@ -1037,60 +981,13 @@ class PlanningApiIntegrationTest {
     return ((Number) JsonPath.read(body, path)).longValue();
   }
 
-  /** Erstellt die Anmeldung des angegebenen Testmitarbeiters */
-  private Authentication authentication(String username) {
-    return UsernamePasswordAuthenticationToken.authenticated(
-        new StaffPrincipal(
-            jdbc.queryForObject("SELECT id FROM staff WHERE username=?", Long.class, username),
-            username,
-            "unused",
-            List.of()),
-        null,
-        List.of());
-  }
-
-  /** Legt eine Testsitzung mit dem gespeicherten Sicherheitskontext des Mitarbeiters an */
-  private MockHttpSession staffSession(String username) {
-    var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(authentication(username));
-    var session = new MockHttpSession();
-    session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
-    return session;
-  }
-
-  /** Führt einen POST mit Sitzung und passendem CSRF-Token aus */
-  private ResultActions write(String url, MockHttpSession session, String body) throws Exception {
-    return write(post(url), session, body);
-  }
-
-  /** Führt eine schreibende Anfrage mit Sitzung und CSRF-Token aus */
-  private ResultActions write(
-      MockHttpServletRequestBuilder request, MockHttpSession session, String body)
-      throws Exception {
-    String token = "test-csrf-token";
-    return mvc.perform(
-        request
-            .session(session)
-            .cookie(new Cookie("XSRF-TOKEN", token))
-            .header("X-XSRF-TOKEN", token)
-            .contentType(MediaType.APPLICATION_JSON)
-            .content(body));
-  }
-
   /** Lädt ein Bild mit Sitzung und CSRF-Token hoch */
   private ResultActions upload(String path, MockHttpSession session, byte[] image)
       throws Exception {
-    String token = "test-csrf-token";
     return mvc.perform(
-        multipart(path)
-            .file(new MockMultipartFile("image", "plan.png", "image/png", image))
-            .session(session)
-            .cookie(new Cookie("XSRF-TOKEN", token))
-            .header("X-XSRF-TOKEN", token));
-  }
-
-  /** Setzt den aktuellen Zeitpunkt der Testuhr */
-  private void setTime(String instant) {
-    when(clock.instant()).thenReturn(Instant.parse(instant));
+        withCsrf(
+            multipart(path)
+                .file(new MockMultipartFile("image", "plan.png", "image/png", image))
+                .session(session)));
   }
 }

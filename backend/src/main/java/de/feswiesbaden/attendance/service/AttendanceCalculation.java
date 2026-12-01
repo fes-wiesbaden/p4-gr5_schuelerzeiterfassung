@@ -1,7 +1,7 @@
 package de.feswiesbaden.attendance.service;
 
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.berlinDate;
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.teachingTime;
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinDate;
+import static de.feswiesbaden.attendance.config.TimeConfig.teachingTime;
 
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
 import de.feswiesbaden.attendance.enums.AuditEventType;

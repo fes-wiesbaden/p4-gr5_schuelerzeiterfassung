@@ -35,6 +35,30 @@ public class LogController {
     this.logs = logs;
   }
 
+  /** Rohscans werden wegen der personenbezogenen Zuordnung nicht zwischengespeichert */
+  @GetMapping("/raw-scans")
+  public ResponseEntity<Page<RawScanEntry>> rawScans(
+      @Valid @ModelAttribute LogParams params,
+      @RequestParam(defaultValue = "scannedAt") @Pattern(regexp = "scannedAt|student|classCode")
+          String sort) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(logs.rawScans(params.toQuery(sort)));
+  }
+
+  /** Änderungsprotokoll, optional auf einen Ereignistyp beschränkt */
+  @GetMapping("/audits")
+  public ResponseEntity<Page<AuditEntry>> audits(
+      @Valid @ModelAttribute LogParams params,
+      @RequestParam(required = false) AuditEventType eventType,
+      @RequestParam(defaultValue = "occurredAt")
+          @Pattern(regexp = "occurredAt|recordedAt|eventType|student|actor")
+          String sort) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(logs.audits(params.toQuery(sort), eventType));
+  }
+
   /** Gemeinsame Filter- und Seitenparameter beider Logs, fehlende Werte erhalten Standardwerte */
   public record LogParams(
       @NotNull Instant from,
@@ -64,29 +88,5 @@ public class LogController {
     public String toString() {
       return "LogParams[page=" + page + "]";
     }
-  }
-
-  /** Rohscans werden wegen der personenbezogenen Zuordnung nicht zwischengespeichert */
-  @GetMapping("/raw-scans")
-  public ResponseEntity<Page<RawScanEntry>> rawScans(
-      @Valid @ModelAttribute LogParams params,
-      @RequestParam(defaultValue = "scannedAt") @Pattern(regexp = "scannedAt|student|classCode")
-          String sort) {
-    return ResponseEntity.ok()
-        .cacheControl(CacheControl.noStore())
-        .body(logs.rawScans(params.toQuery(sort)));
-  }
-
-  /** Änderungsprotokoll, optional auf einen Ereignistyp beschränkt */
-  @GetMapping("/audits")
-  public ResponseEntity<Page<AuditEntry>> audits(
-      @Valid @ModelAttribute LogParams params,
-      @RequestParam(required = false) AuditEventType eventType,
-      @RequestParam(defaultValue = "occurredAt")
-          @Pattern(regexp = "occurredAt|eventType|student|actor")
-          String sort) {
-    return ResponseEntity.ok()
-        .cacheControl(CacheControl.noStore())
-        .body(logs.audits(params.toQuery(sort), eventType));
   }
 }

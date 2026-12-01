@@ -1,5 +1,10 @@
 package de.feswiesbaden.attendance.service;
 
+import static de.feswiesbaden.attendance.config.TimeConfig.BERLIN;
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinDate;
+import static de.feswiesbaden.attendance.config.TimeConfig.inBerlin;
+import static de.feswiesbaden.attendance.config.TimeConfig.teachingTime;
+import static de.feswiesbaden.attendance.config.TimeConfig.utc;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedExcused;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedUnexcused;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.calculate;
@@ -17,7 +22,7 @@ import static de.feswiesbaden.attendance.service.AttendanceCalculation.retracted
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.statusAt;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.wasPresent;
 
-import de.feswiesbaden.attendance.dtos.RawScanDTO;
+import de.feswiesbaden.attendance.config.TimeConfig;
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
 import de.feswiesbaden.attendance.enums.AuditEventType;
 import de.feswiesbaden.attendance.enums.ScanResult;
@@ -35,22 +40,22 @@ import de.feswiesbaden.attendance.repository.RawScanRepository;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassData;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassPlan;
-import de.feswiesbaden.attendance.repository.StaffAccessRepository.StaffIdentity;
+import de.feswiesbaden.attendance.repository.StaffRepository.StaffIdentity;
 import de.feswiesbaden.attendance.repository.StudentRepository;
 import de.feswiesbaden.attendance.repository.StudentRepository.AttendanceStudent;
 import de.feswiesbaden.attendance.service.AttendanceCalculation.Contribution;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.time.Clock;
 import java.time.DayOfWeek;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
@@ -78,10 +83,11 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class AttendanceAccountingService {
-  static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
-
   /** Ab dieser Berliner Uhrzeit zählt ein Scan auch vor Beginn der nächsten Stunde */
   private static final LocalTime EARLIEST_CHECK_IN = LocalTime.of(7, 30);
+
+  /** So weit darf die Terminaluhr vorgehen, ohne dass ein Scan als zukünftig abgelehnt wird */
+  private static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(1);
 
   private static final Logger LOG = LoggerFactory.getLogger(AttendanceAccountingService.class);
 
@@ -130,10 +136,11 @@ public class AttendanceAccountingService {
    * Stunde, in Pausen und während ausgefallener Stunden zählt der Scan ab 07:30 Uhr für die nächste
    * stattfindende Stunde des Tages. Überlappende Slots am Tag des Scans, ein durch eine andere
    * Klasse zur selben Zeit belegter Raum oder eine Blockzuordnung zu einem fremden Plan gelten als
-   * Datenproblem und lehnen den Scan neutral ab
+   * Datenproblem und lehnen den Scan neutral ab. Geht die Terminaluhr um höchstens eine Minute vor,
+   * zählt der Scan zur Eingangszeit
    */
   @Transactional
-  public ScanResult recordScan(String verifiedSubject, RawScanDTO scan, Instant receivedAt) {
+  public ScanResult recordScan(String verifiedSubject, ScanRequest scan, Instant receivedAt) {
     long roomId = terminalIdentity.resolveRoom(verifiedSubject, scan.terminalNumber());
     var capturedAt = scan.capturedAt();
     var at = utc(capturedAt.truncatedTo(ChronoUnit.SECONDS));
@@ -141,8 +148,12 @@ public class AttendanceAccountingService {
         scan.scanId(), scan.rfidUid(), at, utc(receivedAt.truncatedTo(ChronoUnit.SECONDS)))) {
       return ScanResult.DUPLICATE;
     }
-    if (capturedAt.getNano() != 0 || capturedAt.isAfter(receivedAt)) {
+    if (capturedAt.getNano() != 0 || capturedAt.isAfter(receivedAt.plus(CLOCK_TOLERANCE))) {
       return ScanResult.REJECTED;
+    }
+    if (capturedAt.isAfter(receivedAt)) {
+      capturedAt = receivedAt.truncatedTo(ChronoUnit.SECONDS);
+      at = utc(capturedAt);
     }
 
     var studentId = students.findIdByRfidUid(scan.rfidUid()).orElse(null);
@@ -206,6 +217,31 @@ public class AttendanceAccountingService {
       }
     }
     return null;
+  }
+
+  /** Scanauftrag im JSON-Format des JavaFX-Terminals */
+  public record ScanRequest(
+      @NotNull UUID scanId,
+      @NotBlank @Size(max = 64) String rfidUid,
+      @NotNull Integer terminalNumber,
+      @NotNull Instant capturedAt) {
+    private static final Instant EARLIEST_STORABLE = Instant.parse("1000-01-01T00:00:00Z");
+
+    private static final Instant FIRST_UNSTORABLE = Instant.parse("+10000-01-01T00:00:00Z");
+
+    /** Begrenzt den UTC-Zeitpunkt auf den Wertebereich der Rohscan-Tabelle */
+    public ScanRequest {
+      if (capturedAt != null
+          && (capturedAt.isBefore(EARLIEST_STORABLE) || !capturedAt.isBefore(FIRST_UNSTORABLE))) {
+        throw new IllegalArgumentException("SCAN_REJECTED");
+      }
+    }
+
+    /** Hält die UID aus technischen Logs heraus und erhält die Scan-ID zur Zuordnung */
+    @Override
+    public String toString() {
+      return "ScanRequest[scanId=" + scanId + "]";
+    }
   }
 
   /**
@@ -340,10 +376,18 @@ public class AttendanceAccountingService {
         .changed();
   }
 
-  /** Händische Minuten gehören zum Tag, nicht zu einem Zeitpunkt; sie gelten ab Tagesbeginn */
   private static Change manualAbsenceChange(LocalDate date, Long staffId) {
-    var datedAt = utc(date.atStartOfDay(BERLIN).toInstant());
-    return new Change(AuditEventType.MANUAL_ABSENCE_MINUTES, null, null, datedAt, staffId, null);
+    return new Change(
+        AuditEventType.MANUAL_ABSENCE_MINUTES, null, null, dayStart(date), staffId, null);
+  }
+
+  /**
+   * Buchungen ohne Statuswechsel wie händische Minuten oder ein Unterrichtsausfall gehören zum Tag,
+   * nicht zu einem Zeitpunkt; ihr Protokoll gilt ab Tagesbeginn. Die Berechnung liest die Zeit nur
+   * aus Statusereignissen
+   */
+  private static LocalDateTime dayStart(LocalDate date) {
+    return utc(date.atStartOfDay(BERLIN).toInstant());
   }
 
   /**
@@ -368,6 +412,7 @@ public class AttendanceAccountingService {
       throw new IllegalArgumentException("INVALID_STATUS_TIME");
     }
     var day = lockEditableDay(studentId, date);
+    requireLessonBetween(day, from, until);
     requireAllowedStatus(day, status);
     var changes = periodChanges(day.timeline(), status, from, until, actor.id(), true);
     return !changes.isEmpty() && reconcile(day, changes, null).changed();
@@ -423,21 +468,28 @@ public class AttendanceAccountingService {
   }
 
   /**
+   * Verlangt, dass der Zeitraum eine stattfindende Stunde berührt. Sonst hätte ein Status keine
+   * Wirkung und würde nur protokolliert. Der Code ist der des Frontends für „In diesem Zeitraum ist
+   * kein Unterricht geplant“, für Vormerkungen wie für Korrekturen
+   */
+  private static void requireLessonBetween(Day day, LocalDateTime from, LocalDateTime until) {
+    for (var slot : day.slots()) {
+      if (teachingTime(day.date(), slot.startsAt()).isBefore(until)
+          && teachingTime(day.date(), slot.endsAt()).isAfter(from)) {
+        return;
+      }
+    }
+    throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_TIME");
+  }
+
+  /**
    * Speichert eine Vormerkung, die eine stattfindende Stunde betrifft und keine andere überlappt
    */
   private boolean savePlannedStatus(Day day, PlannedStatus planned, Long staffId) {
     if (!planned.start().isAfter(day.now())) {
       throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_DATE");
     }
-    boolean scheduledLesson =
-        day.slots().stream()
-            .anyMatch(
-                slot ->
-                    teachingTime(day.date(), slot.startsAt()).isBefore(planned.end())
-                        && teachingTime(day.date(), slot.endsAt()).isAfter(planned.start()));
-    if (!scheduledLesson) {
-      throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_TIME");
-    }
+    requireLessonBetween(day, planned.start(), planned.end());
     if (day.plannedStatuses().contains(planned)) {
       return false;
     }
@@ -944,10 +996,7 @@ public class AttendanceAccountingService {
     var plannedStatuses = plannedByDate(studentId, weekStart, weekEnd, today, false);
     var manualEntries = accounting.findManualEntries(studentId, weekStart, weekEnd, today);
     var resetDay =
-        accounting
-            .latestResetAt(studentId)
-            .map(AttendanceAccountingService::berlinDate)
-            .orElse(LocalDate.MIN);
+        accounting.latestResetAt(studentId).map(TimeConfig::berlinDate).orElse(LocalDate.MIN);
     var days = new ArrayList<HistoryDay>();
     for (var day = weekStart; !day.isAfter(weekEnd); day = day.plusDays(1)) {
       var dayPlans = plannedStatuses.getOrDefault(day, List.of());
@@ -1044,7 +1093,7 @@ public class AttendanceAccountingService {
   private LocalDate joinedOn(Long studentId, Long classId) {
     return students
         .findCreatedAt(studentId, classId)
-        .map(AttendanceAccountingService::berlinDate)
+        .map(TimeConfig::berlinDate)
         .orElseThrow(() -> new IllegalArgumentException("STUDENT_NOT_FOUND"));
   }
 
@@ -1346,7 +1395,8 @@ public class AttendanceAccountingService {
               history.dayAudits(attendance),
               accounting.findPlannedStatuses(account.id(), date, date, today, true),
               now),
-          new Change(AuditEventType.LESSON_CANCELLATION, null, null, now, actor.id(), null));
+          new Change(
+              AuditEventType.LESSON_CANCELLATION, null, null, dayStart(date), actor.id(), null));
     }
     return true;
   }
@@ -1406,7 +1456,10 @@ public class AttendanceAccountingService {
                   return completeDays(plan, accounts, deadline.getId(), now());
                 });
       } catch (RuntimeException failure) {
-        LOG.error("DAILY_CLOSE_CLASS_FAILED classId={}", classId);
+        LOG.error(
+            "DAILY_CLOSE_CLASS_FAILED classId={} type={}",
+            classId,
+            failure.getClass().getSimpleName());
       }
     }
     return changed;
@@ -1790,26 +1843,6 @@ public class AttendanceAccountingService {
       throw new IllegalArgumentException(invalidCode);
     }
     return utc(local.toInstant(offsets.getFirst()));
-  }
-
-  /** Wandelt eine Slot-Uhrzeit des Berliner Kalendertags in UTC um */
-  static LocalDateTime teachingTime(LocalDate date, LocalTime time) {
-    return utc(date.atTime(time).atZone(BERLIN).toInstant());
-  }
-
-  /** Wandelt eine gespeicherte UTC-Zeit in Berliner Ortszeit um */
-  static ZonedDateTime inBerlin(LocalDateTime utc) {
-    return utc.atOffset(ZoneOffset.UTC).atZoneSameInstant(BERLIN);
-  }
-
-  /** Wandelt eine UTC-Zeit in den Berliner Kalendertag um */
-  static LocalDate berlinDate(LocalDateTime utc) {
-    return inBerlin(utc).toLocalDate();
-  }
-
-  /** Liefert einen Zeitpunkt in der gespeicherten Form als UTC-Zeit ohne Zeitzone */
-  private static LocalDateTime utc(Instant instant) {
-    return LocalDateTime.ofInstant(instant, ZoneOffset.UTC);
   }
 
   /**

@@ -1,6 +1,6 @@
 package de.feswiesbaden.attendance.service;
 
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.teachingTime;
+import static de.feswiesbaden.attendance.config.TimeConfig.teachingTime;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedExcused;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedUnexcused;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.calculate;

@@ -1,13 +1,15 @@
 package de.feswiesbaden.attendance.service;
 
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinDate;
+import static de.feswiesbaden.attendance.config.TimeConfig.utc;
+
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository;
 import de.feswiesbaden.attendance.repository.BlockPlanRepository;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
+import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassData;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassOptions;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassPlan;
 import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import org.springframework.dao.DuplicateKeyException;
@@ -63,18 +65,9 @@ public class SchoolClassService {
 
   /** Liefert die für den angemeldeten Mitarbeiter zugänglichen Klassen */
   @Transactional(readOnly = true)
-  public List<ClassView> list() {
+  public List<ClassData> list() {
     var actor = authorization.currentStaff();
-    return classes.findAccessible(actor.id(), actor.administrator()).stream()
-        .map(
-            schoolClass ->
-                new ClassView(
-                    schoolClass.id(),
-                    schoolClass.classCode(),
-                    schoolClass.classTeacherId(),
-                    schoolClass.blockPlanId(),
-                    schoolClass.timetableId()))
-        .toList();
+    return classes.findAccessible(actor.id(), actor.administrator());
   }
 
   /** Liefert jedem Mitarbeiter die Blockpläne und Stundenpläne zur Auswahl für eine neue Klasse */
@@ -94,10 +87,7 @@ public class SchoolClassService {
       }
       classTeacherId = actor.id();
     }
-    if (classCode == null
-        || classCode.isBlank()
-        || classCode.strip().length() > 30
-        || !classes.hasTeacher(classTeacherId)
+    if (!validClass(classCode, classTeacherId)
         || !classes.hasBlockPlan(blockPlanId)
         || !classes.hasTimetable(timetableId)) {
       throw new IllegalArgumentException("INVALID_CLASS");
@@ -110,15 +100,22 @@ public class SchoolClassService {
   }
 
   /**
-   * Ändert als Administrator Klassenkürzel und Klassenleitung. Eine fehlende Klasse oder ein
-   * Mitarbeiter ohne Rolle LEHRKRAFT wird als nicht gefunden gemeldet. Länge und Pflichtangaben
-   * prüft der Controller
+   * Ändert als Administrator Klassenkürzel und Klassenleitung. Ungültige Angaben und doppelte
+   * Kürzel werden wie beim Anlegen gemeldet
    */
   @Transactional
   public void update(Long classId, String classCode, Long classTeacherId) {
     authorization.requireAdministrator();
-    if (classes.updateClass(classId, classCode.strip(), classTeacherId) == 0) {
-      throw new IllegalArgumentException("MASTER_DATA_NOT_FOUND");
+    if (classes.lockClassTeacher(classId).isEmpty()) {
+      throw new IllegalArgumentException("CLASS_NOT_FOUND");
+    }
+    if (!validClass(classCode, classTeacherId)) {
+      throw new IllegalArgumentException("INVALID_CLASS");
+    }
+    try {
+      classes.updateClass(classId, classCode.strip(), classTeacherId);
+    } catch (DuplicateKeyException conflict) {
+      throw new IllegalArgumentException("CLASS_CODE_ALREADY_EXISTS");
     }
   }
 
@@ -130,7 +127,7 @@ public class SchoolClassService {
   public void delete(Long classId) {
     authorization.requireAdministrator();
     if (classes.lockClassTeacher(classId).isEmpty()) {
-      throw new IllegalArgumentException("MASTER_DATA_NOT_FOUND");
+      throw new IllegalArgumentException("CLASS_NOT_FOUND");
     }
     if (classes.hasStudents(classId)) {
       throw new IllegalStateException("CLASS_HAS_STUDENTS");
@@ -159,8 +156,7 @@ public class SchoolClassService {
       }
       return 0;
     }
-    var now =
-        LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
+    var now = utc(clock.instant()).truncatedTo(ChronoUnit.SECONDS);
     attendance.requireNoRemainingSlots(plan, now);
     if (attendance.completeDays(plan, accounts, deadline.getId(), now) > 0) {
       accounts = accounting.lockAccounts(plan.classId());
@@ -169,7 +165,7 @@ public class SchoolClassService {
     for (var account : accounts) {
       accounting.reset(account, actorId, deadline.getId(), now);
     }
-    var today = AttendanceAccountingService.berlinDate(now);
+    var today = berlinDate(now);
     if (!today.isBefore(deadline.getDeleteAfter())) {
       retention.deleteDueAccountResets(plan.classId(), deadline.getId(), today);
     }
@@ -185,8 +181,8 @@ public class SchoolClassService {
     var actor = authorization.currentStaff();
     authorization.requireClassManagement(classId, actor);
     var plan = lockExpectedPlan(classId, expectedPlanId);
-    var now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
-    var today = AttendanceAccountingService.berlinDate(now);
+    var now = utc(clock.instant());
+    var today = berlinDate(now);
     if (!today.isAfter(plan.endsOn()) || blockPlans.hasUnfinishedBlocks(plan.planId(), today)) {
       throw new IllegalStateException("CURRENT_PLAN_NOT_FINISHED");
     }
@@ -239,6 +235,14 @@ public class SchoolClassService {
     }
   }
 
+  /** Verlangt ein Klassenkürzel mit höchstens 30 Zeichen und eine Lehrkraft als Klassenleitung */
+  private boolean validClass(String classCode, Long classTeacherId) {
+    return classCode != null
+        && !classCode.isBlank()
+        && classCode.strip().length() <= 30
+        && classes.hasTeacher(classTeacherId);
+  }
+
   /**
    * Sperrt Klasse und aktuellen Blockplan und vergleicht dessen ID mit der vom Aufrufer erwarteten
    * ID
@@ -253,8 +257,4 @@ public class SchoolClassService {
     }
     return plan;
   }
-
-  /** Enthält die sichtbaren Klassendaten mit Klassenleitung und Planverweisen */
-  public record ClassView(
-      Long id, String classCode, Long classTeacherId, Long blockPlanId, Long timetableId) {}
 }

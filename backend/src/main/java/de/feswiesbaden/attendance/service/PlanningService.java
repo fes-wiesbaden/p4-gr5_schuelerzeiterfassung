@@ -12,7 +12,6 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.Month;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -150,7 +149,7 @@ public class PlanningService {
     return days;
   }
 
-  /** Liefert Schuljahr und zugeordnete Unterrichtsblöcke einer zugänglichen Klasse */
+  /** Liefert Schuljahr und die nach Beginn sortierten Blöcke einer zugänglichen Klasse */
   @Transactional(readOnly = true)
   public ClassSchedule readSchedule(Long classId) {
     authorization.requireClassAccess(classId, authorization.currentStaff());
@@ -164,7 +163,6 @@ public class PlanningService {
         blocks.add(new TeachingBlock(period.startsOn(), period.endsOn()));
       }
     }
-    blocks.sort(Comparator.comparing(TeachingBlock::startsOn));
     return new ClassSchedule(schoolYearStartingIn(plan.startsOn()), blocks);
   }
 

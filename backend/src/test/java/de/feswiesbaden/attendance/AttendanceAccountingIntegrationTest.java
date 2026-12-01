@@ -2,18 +2,10 @@ package de.feswiesbaden.attendance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
-import static org.hamcrest.Matchers.everyItem;
-import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.is;
-import static org.hamcrest.Matchers.not;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -21,76 +13,45 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import de.feswiesbaden.attendance.config.AttendanceJobs;
-import de.feswiesbaden.attendance.dtos.RawScanDTO;
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
 import de.feswiesbaden.attendance.enums.ScanResult;
-import de.feswiesbaden.attendance.login.StaffPrincipal;
 import de.feswiesbaden.attendance.repository.RetentionRepository;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService;
+import de.feswiesbaden.attendance.service.AttendanceAccountingService.ScanRequest;
 import de.feswiesbaden.attendance.service.RetentionService;
 import de.feswiesbaden.attendance.service.SchoolClassService;
-import jakarta.servlet.http.Cookie;
 import java.nio.charset.StandardCharsets;
-import java.time.Clock;
+import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.MediaType;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.session.SessionRegistry;
-import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
-import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft Tagesstatus, Minutenabrechnung und unveränderliche Audits mit MySQL */
-@SpringBootTest(
-    properties =
-        "attendance.terminal.proxy-token=" + AttendanceAccountingIntegrationTest.PROXY_TOKEN)
-@AutoConfigureMockMvc
-@Testcontainers
 @Sql("/fixtures/attendance.sql")
-@ExtendWith(OutputCaptureExtension.class)
-class AttendanceAccountingIntegrationTest {
-  static final String PROXY_TOKEN =
-      "0000000000000000000000000000000000000000000000000000000000000000";
-
+class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
   private static final LocalDate MONDAY = LocalDate.of(2026, 9, 14);
 
   private static final String CLASS_DAY = "/api/classes/1/attendance?date=2026-09-14";
@@ -112,17 +73,6 @@ class AttendanceAccountingIntegrationTest {
       {"status":"ENTSCHULDIGT","occurredAt":"2026-09-14T05:45:00Z"}
       """;
 
-  private static final String STUDENT =
-      """
-      {"firstName":"Neu","lastName":"Schüler","birthDate":"2008-02-03"}
-      """;
-
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
-
-  @Autowired JdbcTemplate jdbc;
-
-  @Autowired MockMvc mvc;
-
   @Autowired AttendanceAccountingService accounting;
 
   @Autowired SchoolClassService classes;
@@ -133,12 +83,6 @@ class AttendanceAccountingIntegrationTest {
 
   @Autowired PlatformTransactionManager transactions;
 
-  @Autowired SessionRegistry sessionRegistry;
-
-  @Autowired PasswordEncoder passwordEncoder;
-
-  @MockitoBean Clock clock;
-
   /** Leert die Tagesabrechnung und setzt Mitarbeiter und Testuhr auf feste Ausgangswerte */
   @BeforeEach
   void prepare() {
@@ -147,34 +91,6 @@ class AttendanceAccountingIntegrationTest {
     jdbc.update("UPDATE student SET unexcused_minutes_account = 0, excused_minutes_account = 0");
     signIn("test.teacher.a");
     setTime("2026-09-14T08:45:00Z");
-    when(clock.withZone(any()))
-        .thenAnswer(invocation -> Clock.fixed(clock.instant(), invocation.getArgument(0)));
-  }
-
-  /** Entfernt den Sicherheitskontext und die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
-  @AfterEach
-  void cleanup() {
-    SecurityContextHolder.clearContext();
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "planned_attendance_status",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
   }
 
   // Scans
@@ -290,8 +206,8 @@ class AttendanceAccountingIntegrationTest {
     assertThat(
             jdbc.queryForObject(
                 "SELECT MIN(occurred_at) FROM attendance_audit WHERE event_type = 'SCAN'",
-                java.sql.Timestamp.class))
-        .isEqualTo(java.sql.Timestamp.valueOf("2026-09-14 05:30:00"));
+                LocalDateTime.class))
+        .isEqualTo("2026-09-14T05:30:00");
   }
 
   /** Prüft die Ablehnung ungültiger Scanzeiten und Blockzuordnungen ohne neue Anwesenheit */
@@ -643,7 +559,7 @@ class AttendanceAccountingIntegrationTest {
     assertAccount(1, 0, 180);
     assertThat(
             jdbc.queryForMap("SELECT attendance_date, status FROM attendance WHERE student_id = 1"))
-        .containsEntry("attendance_date", java.sql.Date.valueOf(MONDAY))
+        .containsEntry("attendance_date", Date.valueOf(MONDAY))
         .containsEntry("status", "ENTSCHULDIGT");
     assertThat(jdbc.queryForMap("SELECT * FROM attendance_audit WHERE student_id = 1"))
         .containsEntry("changed_by_staff_id", staffId)
@@ -1290,6 +1206,10 @@ class AttendanceAccountingIntegrationTest {
         """;
     write(post(endpoint), admin, request.replace("09:45", "08:15"))
         .andExpect(status().isBadRequest());
+    // Ein Zeitraum ohne Unterricht hätte keine Wirkung und wird nicht protokolliert
+    write(post(endpoint), admin, request.replace("08:45", "05:00").replace("09:45", "06:00"))
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("INVALID_PLANNED_ATTENDANCE_TIME"));
     write(post(endpoint), admin, request)
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.changed").value(true));
@@ -1994,6 +1914,13 @@ class AttendanceAccountingIntegrationTest {
                 """))
         .containsEntry("changed_by_staff_id", 1L)
         .containsEntry("unexcused_minutes_delta", -90);
+    // Das Protokoll des Ausfalls gilt wie händische Minuten ab Beginn des betroffenen Tages
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT occurred_at FROM attendance_audit"
+                    + " WHERE student_id = 1 AND event_type = 'LESSON_CANCELLATION'",
+                LocalDateTime.class))
+        .isEqualTo("2026-09-13T22:00:00");
     mvc.perform(get(week).session(teacher))
         .andExpect(jsonPath("$.days[0].plannedMinutes").value(90))
         .andExpect(jsonPath("$.days[0].unexcusedMinutes").value(90));
@@ -2177,399 +2104,6 @@ class AttendanceAccountingIntegrationTest {
         .andExpect(content().string(containsString("2026-09-14 | ENTSCHULDIGT")));
   }
 
-  // Stammdaten und Rechte über HTTP
-
-  /** Prüft Klassengrenzen und die Verwaltungsrechte der Klassenleitung über HTTP */
-  @Test
-  void enforcesClassAccessAndClassManagementThroughHttp() throws Exception {
-    var teacher = staffSession("test.teacher.b");
-    mvc.perform(get("/api/classes")).andExpect(status().isUnauthorized());
-    mvc.perform(get("/api/classes").session(teacher)).andExpect(jsonPath("$[*].id", contains(2)));
-    mvc.perform(get(CLASS_DAY).session(teacher))
-        .andExpect(status().isNotFound())
-        .andExpect(content().json("{\"code\":\"NOT_FOUND\"}"));
-    mvc.perform(get("/api/classes/999/attendance?date=2026-09-14").session(teacher))
-        .andExpect(status().isNotFound())
-        .andExpect(content().json("{\"code\":\"NOT_FOUND\"}"));
-    write(post(CORRECTION), teacher, EXCUSE).andExpect(status().isNotFound());
-    write(put("/api/students/1"), teacher, STUDENT).andExpect(status().isNotFound());
-
-    jdbc.update("INSERT INTO teacher_class (staff_id, school_class_id) VALUES (2, 1)");
-    mvc.perform(get("/api/classes/1/students").session(teacher)).andExpect(status().isOk());
-    mvc.perform(get(CLASS_DAY).session(teacher)).andExpect(status().isOk());
-    write(post(CORRECTION), teacher, EXCUSE).andExpect(status().isOk());
-    write(post("/api/classes/1/students"), teacher, STUDENT).andExpect(status().isForbidden());
-    write(delete("/api/students/1"), teacher, "").andExpect(status().isForbidden());
-
-    mvc.perform(post("/api/classes").session(teacher)).andExpect(status().isForbidden());
-    write(
-            post("/api/classes"),
-            teacher,
-            "{\"classCode\":\"26TEST-NEU\",\"blockPlanId\":1,\"timetableId\":2}")
-        .andExpect(status().isCreated());
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT class_teacher_id FROM school_class WHERE class_code = '26TEST-NEU'",
-                Long.class))
-        .isEqualTo(2L);
-  }
-
-  /** Sortiert Schüler nach Nachname und Vorname sowie Klassen nach Klassenkürzel */
-  @Test
-  void sortsStudentsByNameAndClassesByCode() throws Exception {
-    var teacher = staffSession("test.teacher.a");
-    mvc.perform(get("/api/classes/1/students").session(teacher))
-        .andExpect(
-            jsonPath(
-                "$[*].lastName",
-                contains(
-                    "Bereits-Anwesend",
-                    "Ohne-Scan",
-                    "Retry",
-                    "Statuswechsel",
-                    "Teilentschuldigung",
-                    "Verspaetet")));
-    mvc.perform(get(CLASS_DAY).session(teacher))
-        .andExpect(jsonPath("$[*].studentId", contains(5, 1, 6, 3, 4, 2)))
-        .andExpect(jsonPath("$[0].birthDate").value("2008-01-01"));
-    jdbc.update("UPDATE school_class SET class_code = '26TEST-Z' WHERE id = 1");
-    mvc.perform(get("/api/classes").session(teacher))
-        .andExpect(jsonPath("$[*].id", contains(3, 1)));
-  }
-
-  /**
-   * Prüft Anlegen, Ändern und Löschen eines Schülers durch die Klassenleitung und HTTP 409 beim
-   * Löschen mit bestehender Anwesenheitshistorie
-   */
-  @Test
-  void managesStudentsButPreservesTheirHistory() throws Exception {
-    var teacher = staffSession("test.teacher.a");
-    String collection = "/api/classes/1/students";
-    write(post(collection), teacher, STUDENT).andExpect(status().isCreated());
-    long id = jdbc.queryForObject("SELECT id FROM student WHERE first_name = 'Neu'", Long.class);
-    String item = "/api/students/" + id;
-    String entry = "$[?(@.id == " + id + ")]";
-    mvc.perform(get(collection).session(teacher))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".unexcusedMinutes", contains(0)))
-        .andExpect(jsonPath(entry + ".excusedMinutes", contains(0)));
-    write(put(item), teacher, STUDENT.replace("Neu", "Geändert")).andExpect(status().isNoContent());
-    mvc.perform(get(item).session(teacher)).andExpect(jsonPath("$.firstName").value("Geändert"));
-    write(delete(item), teacher, "").andExpect(status().isNoContent());
-    mvc.perform(get(collection).session(teacher)).andExpect(jsonPath(entry).isEmpty());
-
-    assertThat(scan(1, "2026-09-14T05:50:00Z")).isTrue();
-    var admin = staffSession("test.admin");
-    mvc.perform(get("/api/classes").session(admin))
-        .andExpect(jsonPath("$").isArray())
-        .andExpect(jsonPath("$[*].id", contains(1, 2, 3)));
-    write(delete("/api/students/1"), admin, "")
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("STUDENT_HAS_HISTORY"));
-    mvc.perform(get("/api/students/1").session(admin)).andExpect(status().isOk());
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT COUNT(*) FROM attendance_audit WHERE student_id = 1", Integer.class))
-        .isEqualTo(1);
-    assertAccount(1, 20, 0);
-  }
-
-  /** Lehnt ein Geburtsdatum nach dem heutigen Berliner Tag beim Anlegen und Ändern ab */
-  @Test
-  void rejectsBirthDatesInTheFuture() throws Exception {
-    var admin = staffSession("test.admin");
-    var future = STUDENT.replace("2008-02-03", "2026-09-15");
-    write(post("/api/classes/1/students"), admin, future)
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("BIRTH_DATE_IN_FUTURE"));
-    write(put("/api/students/1"), admin, future)
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("BIRTH_DATE_IN_FUTURE"));
-    write(post("/api/classes/1/students"), admin, STUDENT.replace("2008-02-03", "2026-09-14"))
-        .andExpect(status().isCreated());
-  }
-
-  /** Prüft Kartenzuordnung über HTTP mit CSRF, Rollenprüfung und neutralen Antworten */
-  @Test
-  @ExtendWith(RfidLoggingExtension.class)
-  void managesRfidCardsThroughAdminHttp(CapturedOutput output) throws Exception {
-    var admin = staffSession("test.admin");
-    var teacher = staffSession("test.teacher.a");
-    String card = "/api/students/1/rfid-uid";
-    String newUid = "{\"uid\":\"04A3B2C1\"}";
-
-    mvc.perform(put(card).session(admin).contentType(MediaType.APPLICATION_JSON).content(newUid))
-        .andExpect(status().isForbidden());
-    write(put(card), teacher, newUid).andExpect(status().isForbidden());
-    write(delete(card), teacher, "").andExpect(status().isForbidden());
-    write(put(card), admin, "{\"uid\":\"invalid\"}")
-        .andExpect(status().isBadRequest())
-        .andExpect(content().json("{\"code\":\"INVALID_RFID_UID\"}"));
-    write(put(card), admin, newUid)
-        .andExpect(status().isNoContent())
-        .andExpect(content().string(""));
-    assertThat(jdbc.queryForObject("SELECT rfid_uid FROM student WHERE id = 1", String.class))
-        .isEqualTo("04A3B2C1");
-    write(put("/api/students/2/rfid-uid"), admin, newUid)
-        .andExpect(status().isConflict())
-        .andExpect(content().json("{\"code\":\"RFID_UID_ALREADY_ASSIGNED\"}"));
-    mvc.perform(get("/api/students/1").session(admin))
-        .andExpect(jsonPath("$.rfidUid").doesNotExist());
-    write(delete(card), admin, "")
-        .andExpect(status().isNoContent())
-        .andExpect(content().string(""));
-    assertThat(jdbc.queryForObject("SELECT rfid_uid FROM student WHERE id = 1", String.class))
-        .isNull();
-    assertThat(output.getAll())
-        .contains("to [RfidUidRequest]", "Setting SQL statement parameter value")
-        .doesNotContain("04A3B2C1");
-  }
-
-  /** Prüft, dass Lehrkräfte nur Kartenzuordnungen ihrer zugänglichen Klassen lesen */
-  @Test
-  @ExtendWith(RfidLoggingExtension.class)
-  void teacherReadsRfidAssignmentsOnlyForAccessibleClasses(CapturedOutput output) throws Exception {
-    String endpoint = "/api/students/rfid-uids";
-    var teacher = staffSession("test.teacher.a");
-    jdbc.update("UPDATE student SET rfid_uid = NULL WHERE id = 8");
-
-    mvc.perform(get(endpoint)).andExpect(status().isUnauthorized());
-    mvc.perform(get(endpoint).session(staffSession("test.admin")))
-        .andExpect(status().isForbidden());
-    mvc.perform(get("/api/students/7").session(teacher)).andExpect(status().isNotFound());
-    mvc.perform(get("/api/students/1").session(teacher))
-        .andExpect(jsonPath("$.rfidUid").doesNotExist());
-    mvc.perform(get(endpoint).session(teacher))
-        .andExpect(status().isOk())
-        .andExpect(header().string("Cache-Control", "no-store"))
-        .andExpect(jsonPath("$.length()").value(6))
-        .andExpect(jsonPath("$[*].classCode", everyItem(is("26TEST-A"))))
-        .andExpect(jsonPath("$[0].studentName").value("Bereits-Anwesend, Test"))
-        .andExpect(jsonPath("$[0].studentId").value(5))
-        .andExpect(jsonPath("$[*].rfidUid", not(hasItem("TEST-UID-007"))));
-    mvc.perform(get(endpoint).session(staffSession("test.teacher.b")))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath("$.length()").value(1))
-        .andExpect(
-            jsonPath("$")
-                .value(
-                    hasItem(
-                        Map.of(
-                            "studentId", 7,
-                            "studentName", "Raum-B, Test",
-                            "classCode", "26TEST-B",
-                            "rfidUid", "TEST-UID-007"))));
-    jdbc.update("INSERT INTO teacher_class (staff_id, school_class_id) VALUES (1, 2)");
-    mvc.perform(get(endpoint).session(teacher)).andExpect(jsonPath("$.length()").value(7));
-    assertThat(output.getAll())
-        .contains("Writing [[RfidAssignment")
-        .doesNotContain("TEST-UID-007", "TEST-UID-005");
-  }
-
-  /** Prüft Anlegen, Ändern und Löschen von Räumen durch die Verwaltung */
-  @Test
-  void adminManagesRoomsThroughHttp() throws Exception {
-    var admin = staffSession("test.admin");
-    var teacher = staffSession("test.teacher.b");
-    String room = "{\"roomNumber\":\"A104\"}";
-    write(post("/api/rooms"), teacher, room).andExpect(status().isForbidden());
-    write(post("/api/rooms"), admin, room).andExpect(status().isCreated());
-    write(post("/api/rooms"), admin, room).andExpect(status().isConflict());
-
-    long id = jdbc.queryForObject("SELECT id FROM room WHERE room_number = 'A104'", Long.class);
-    String item = "/api/rooms/" + id;
-    String entry = "$[?(@.id == " + id + ")]";
-    mvc.perform(get("/api/rooms").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".roomNumber", contains("A104")))
-        .andExpect(jsonPath("$[?(@.roomNumber=='TEST-R01')].terminalId", contains(9001)));
-    write(put(item), admin, "{\"roomNumber\":\"A105\"}").andExpect(status().isNoContent());
-    mvc.perform(get("/api/rooms").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".roomNumber", contains("A105")));
-    write(delete(item), admin, "").andExpect(status().isNoContent());
-    mvc.perform(get("/api/rooms").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry).isEmpty());
-  }
-
-  /** Eine leere Klasse lässt sich löschen; ihre Pläne und Blöcke bleiben erhalten */
-  @Test
-  void adminManagesEmptyClassAndKeepsPlansAndBlocksWhenDeletingIt() throws Exception {
-    var admin = staffSession("test.admin");
-    write(
-            post("/api/classes"),
-            admin,
-            """
-            {"classCode":"26TEST-LEER","classTeacherId":1,"blockPlanId":1,"timetableId":1}
-            """)
-        .andExpect(status().isCreated());
-    long id =
-        jdbc.queryForObject(
-            "SELECT id FROM school_class WHERE class_code = '26TEST-LEER'", Long.class);
-    String item = "/api/classes/" + id;
-    String entry = "$[?(@.id == " + id + ")]";
-    mvc.perform(get("/api/classes").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".classTeacherId", contains(1)));
-    write(put(item), admin, "{\"classCode\":\"26TEST-NEU\",\"classTeacherId\":2}")
-        .andExpect(status().isNoContent());
-    mvc.perform(get("/api/classes").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".classCode", contains("26TEST-NEU")))
-        .andExpect(jsonPath(entry + ".classTeacherId", contains(2)));
-
-    jdbc.update("INSERT INTO teacher_class VALUES (1, ?)", id);
-    jdbc.update(
-        "INSERT INTO class_block_assignment SELECT ?, id FROM block_assignment LIMIT 1", id);
-    int blocks = jdbc.queryForObject("SELECT COUNT(*) FROM block_assignment", Integer.class);
-    int plans = jdbc.queryForObject("SELECT COUNT(*) FROM block_plan", Integer.class);
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT COUNT(*) FROM class_block_assignment WHERE school_class_id = ?",
-                Integer.class,
-                id))
-        .isOne();
-    write(delete(item), admin, "").andExpect(status().isNoContent());
-    mvc.perform(get("/api/classes").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry).isEmpty());
-    for (String table : List.of("teacher_class", "class_block_assignment")) {
-      assertThat(
-              jdbc.queryForObject(
-                  "SELECT COUNT(*) FROM " + table + " WHERE school_class_id = ?",
-                  Integer.class,
-                  id))
-          .isZero();
-    }
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT COUNT(*) FROM school_class WHERE id = ?", Integer.class, id))
-        .isZero();
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM block_assignment", Integer.class))
-        .isEqualTo(blocks);
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM block_plan", Integer.class))
-        .isEqualTo(plans);
-  }
-
-  /** Eine Klasse mit Schülern wird nicht gelöscht und behält ihre Zuordnungen */
-  @Test
-  void occupiedClassKeepsAllAssignments() throws Exception {
-    var admin = staffSession("test.admin");
-    var assignments =
-        jdbc.queryForList("SELECT * FROM class_block_assignment WHERE school_class_id=1");
-    write(delete("/api/classes/1"), admin, "")
-        .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("CLASS_HAS_STUDENTS"));
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT COUNT(*) FROM teacher_class WHERE school_class_id=1", Integer.class))
-        .isOne();
-    assertThat(jdbc.queryForList("SELECT * FROM class_block_assignment WHERE school_class_id=1"))
-        .containsExactlyInAnyOrderElementsOf(assignments);
-    assertThat(
-            jdbc.queryForObject(
-                "SELECT COUNT(*) FROM student WHERE school_class_id=1", Integer.class))
-        .isPositive();
-  }
-
-  /**
-   * Prüft die Lehrkräfteverwaltung: Der Benutzername bleibt fest, ein leeres Passwort ändert nichts
-   * und ein neues Passwort beendet bestehende Sitzungen
-   */
-  @Test
-  void adminManagesTeachersButCannotChangeAccountFields() throws Exception {
-    var admin = staffSession("test.admin");
-    mvc.perform(get("/api/teachers").session(staffSession("test.teacher.b")))
-        .andExpect(status().isForbidden());
-    write(
-            post("/api/teachers"),
-            admin,
-            """
-            {"firstName":"Test","lastName":"Lehrkraft","username":"test.crud","password":"Fixture-Passwort"}
-            """)
-        .andExpect(status().isCreated());
-    long id = jdbc.queryForObject("SELECT id FROM staff WHERE username = 'test.crud'", Long.class);
-    String item = "/api/teachers/" + id;
-    String entry = "$[?(@.id == " + id + ")]";
-    mvc.perform(get("/api/teachers").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".username", contains("test.crud")));
-    String names = "{\"firstName\":\"Neuer\",\"lastName\":\"Name\"}";
-    String hash =
-        jdbc.queryForObject("SELECT password_hash FROM staff WHERE id = ?", String.class, id);
-    write(put(item), admin, names).andExpect(status().isNoContent());
-    write(put(item), admin, names.replace("}", ",\"username\":\"anders\"}"))
-        .andExpect(status().isBadRequest());
-    write(put(item), admin, names.replace("}", ",\"password\":\"\"}"))
-        .andExpect(status().isNoContent());
-    assertThat(
-            jdbc.queryForObject("SELECT password_hash FROM staff WHERE id = ?", String.class, id))
-        .isEqualTo(hash);
-    write(put(item), admin, names.replace("}", ",\"password\":\"" + "x".repeat(73) + "\"}"))
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("INVALID_TEACHER_PASSWORD"));
-
-    // Ein neues Passwort gilt sofort und beendet bestehende Sitzungen der Lehrkraft
-    var principal = new StaffPrincipal(id, "test.crud", "unused", List.of());
-    sessionRegistry.registerNewSession("crud-session", principal);
-    write(put(item), admin, names.replace("}", ",\"password\":\"Neues-Passwort\"}"))
-        .andExpect(status().isNoContent());
-    assertThat(
-            passwordEncoder.matches(
-                "Neues-Passwort",
-                jdbc.queryForObject(
-                    "SELECT password_hash FROM staff WHERE id = ?", String.class, id)))
-        .isTrue();
-    assertThat(sessionRegistry.getSessionInformation("crud-session").isExpired()).isTrue();
-    sessionRegistry.removeSessionInformation("crud-session");
-    mvc.perform(get("/api/teachers").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry + ".firstName", contains("Neuer")))
-        .andExpect(jsonPath(entry + ".lastName", contains("Name")))
-        .andExpect(jsonPath(entry + ".username", contains("test.crud")));
-    write(delete(item), admin, "").andExpect(status().isNoContent());
-    mvc.perform(get("/api/teachers").session(admin))
-        .andExpect(status().isOk())
-        .andExpect(jsonPath(entry).isEmpty());
-  }
-
-  /** Eine Lehrkraft ohne Vornamen erscheint in Auswahllisten nur mit dem Nachnamen */
-  @Test
-  void teachersMayHaveNoFirstName() throws Exception {
-    var admin = staffSession("test.admin");
-    write(
-            post("/api/teachers"),
-            admin,
-            """
-            {"lastName":"Ohnevorname","username":"test.ohne","password":"Fixture-Passwort"}
-            """)
-        .andExpect(status().isCreated());
-    long id = jdbc.queryForObject("SELECT id FROM staff WHERE username = 'test.ohne'", Long.class);
-    write(put("/api/teachers/" + id), admin, "{\"firstName\":null,\"lastName\":\"Neu\"}")
-        .andExpect(status().isNoContent());
-    write(put("/api/teachers/" + id), admin, "{\"firstName\":\"\",\"lastName\":\" \"}")
-        .andExpect(status().isBadRequest());
-    mvc.perform(get("/api/planning").session(admin))
-        .andExpect(jsonPath("$.teachers[?(@.id == " + id + ")].name", contains("Neu")));
-  }
-
-  /** Eine alte Sitzung gilt nicht für eine neue Lehrkraft mit demselben Benutzernamen */
-  @Test
-  void lateSessionCannotUseReassignedUsername() throws Exception {
-    jdbc.update(
-        "INSERT INTO staff(id,first_name,last_name,username,password_hash,role) "
-            + "SELECT 99,'Test','Alt','reused',password_hash,role FROM staff WHERE id=1");
-    var lateSession = staffSession("reused");
-    write(delete("/api/teachers/99"), staffSession("test.admin"), "")
-        .andExpect(status().isNoContent());
-    jdbc.update(
-        "INSERT INTO staff(id,first_name,last_name,username,password_hash,role) "
-            + "SELECT 100,'Test','Neu','reused',password_hash,role FROM staff WHERE id=1");
-    mvc.perform(get("/api/me").session(lateSession)).andExpect(status().isUnauthorized());
-    mvc.perform(get("/api/me").session(staffSession("reused"))).andExpect(status().isOk());
-  }
-
   // Hilfsmethoden
 
   /** Scannt am Terminal 9001 in Raum 1 und liefert, ob der Testscan angenommen wurde */
@@ -2584,7 +2118,7 @@ class AttendanceAccountingIntegrationTest {
     return accounting
         .recordScan(
             "CN=terminal-" + terminal,
-            new RawScanDTO(UUID.randomUUID(), rfidUid, terminal, Instant.parse(at)),
+            new ScanRequest(UUID.randomUUID(), rfidUid, terminal, Instant.parse(at)),
             clock.instant())
         .equals(ScanResult.SUCCESS);
   }
@@ -2593,7 +2127,7 @@ class AttendanceAccountingIntegrationTest {
   private ResultActions postScan(String rfidUid, int terminal, String at) throws Exception {
     return mvc.perform(
         post("/api/scans")
-            .header("X-Terminal-Proxy-Token", PROXY_TOKEN)
+            .header("X-Terminal-Proxy-Token", "a".repeat(64))
             .header("X-Terminal-Client-Verify", "SUCCESS")
             .header("X-Terminal-Client-Subject", "CN=terminal-" + terminal)
             .contentType(MediaType.APPLICATION_JSON)
@@ -2643,50 +2177,6 @@ class AttendanceAccountingIntegrationTest {
             + " VALUES (999, 'Folgeplan', '2027-01-01', '2027-06-30')");
     jdbc.update("DELETE FROM class_block_assignment WHERE school_class_id = 1");
     jdbc.update("UPDATE school_class SET block_plan_id = 999 WHERE id = 1");
-  }
-
-  /** Legt eine Testsitzung mit dem gespeicherten Sicherheitskontext des Mitarbeiters an */
-  private MockHttpSession staffSession(String username) {
-    var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(authentication(username));
-    var session = new MockHttpSession();
-    session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
-    return session;
-  }
-
-  /** Führt einen Schreibzugriff mit Sitzung und passendem CSRF-Token aus */
-  private ResultActions write(
-      MockHttpServletRequestBuilder request, MockHttpSession session, String body)
-      throws Exception {
-    String token = "test-csrf-token";
-    return mvc.perform(
-        request
-            .session(session)
-            .cookie(new Cookie("XSRF-TOKEN", token))
-            .header("X-XSRF-TOKEN", token)
-            .contentType(MediaType.APPLICATION_JSON)
-            .content(body));
-  }
-
-  /** Setzt den angegebenen Testmitarbeiter als authentifizierten Benutzer */
-  private void signIn(String username) {
-    SecurityContextHolder.getContext().setAuthentication(authentication(username));
-  }
-
-  /** Erstellt die Anmeldung eines gespeicherten Testmitarbeiters */
-  private UsernamePasswordAuthenticationToken authentication(String username) {
-    var principal =
-        new StaffPrincipal(
-            jdbc.queryForObject("SELECT id FROM staff WHERE username = ?", Long.class, username),
-            username,
-            "unused",
-            List.of());
-    return UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of());
-  }
-
-  /** Setzt den aktuellen Zeitpunkt der Testuhr */
-  private void setTime(String now) {
-    when(clock.instant()).thenReturn(Instant.parse(now));
   }
 
   /** Prüft beide gespeicherten Minutenkonten des Testschülers */

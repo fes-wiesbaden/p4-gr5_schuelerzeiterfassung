@@ -6,7 +6,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import de.feswiesbaden.attendance.repository.StaffAccessRepository.StaffIdentity;
+import de.feswiesbaden.attendance.repository.StaffRepository.StaffIdentity;
 import de.feswiesbaden.attendance.service.CodexAssistantService.Message;
 import java.time.Clock;
 import java.time.Instant;
@@ -44,6 +44,10 @@ class CodexAssistantServiceTest {
     when(authorization.currentStaff()).thenReturn(new StaffIdentity(7L, true));
   }
 
+  /**
+   * Übergeht leere Verlaufseinträge und nennt dem Assistenten die Seiten der Rolle und das Berliner
+   * Datum
+   */
   @Test
   void skipsEmptyEntriesAndSendsRoleRoutesAndBerlinDate() {
     var reply =
@@ -61,11 +65,32 @@ class CodexAssistantServiceTest {
     assertThat(request.schemaResource()).isEqualTo("assistant-reply.schema.json");
     assertThat(request.prompt())
         .contains("Räume (raeume)", "Aktuelle Seite: planung", "Rolle: Verwaltung")
+        .contains("CSV-Export (auswertungen)", "Logs (logs)", "Lehrkräfte (personal)")
         .contains("Heute in Berlin ist 2026-11-30")
         .contains("\"content\":\"Hallo\"", "\"content\":\"Wo pflege ich Räume?\"")
         .doesNotContain("\"content\":\" \"");
   }
 
+  /** Jede im Prompt genannte Seite muss das Antwortschema als Route zulassen */
+  @Test
+  void schemaAllowsEveryRouteOfTheMainNavigation() throws Exception {
+    try (var schema = getClass().getResourceAsStream("/assistant-reply.schema.json")) {
+      var routes =
+          new ObjectMapper().readTree(schema).path("properties").path("route").path("enum");
+      assertThat(routes.toString())
+          .contains(
+              "live-anwesenheit",
+              "klassen",
+              "schueler",
+              "planung",
+              "auswertungen",
+              "logs",
+              "raeume",
+              "personal");
+    }
+  }
+
+  /** Lehrkräften bietet der Assistent die Verwaltungsseiten nicht an */
   @Test
   void offersTeachersNoAdministrationRoutes() {
     when(authorization.currentStaff()).thenReturn(new StaffIdentity(8L, false));
@@ -74,9 +99,10 @@ class CodexAssistantServiceTest {
 
     assertThat(requests.getFirst().prompt())
         .contains("Rolle: Lehrkraft", "Aktuelle Seite: unbekannt")
-        .doesNotContain("Räume (raeume)", "Personal (personal)");
+        .doesNotContain("Räume (raeume)", "Lehrkräfte (personal)");
   }
 
+  /** Die letzte Nachricht muss vom Nutzer stammen */
   @Test
   void rejectsAHistoryThatDoesNotEndWithAQuestion() {
     var messages = List.of(new Message("user", "Frage"), new Message("assistant", "Antwort"));
@@ -86,6 +112,7 @@ class CodexAssistantServiceTest {
     assertThat(requests).isEmpty();
   }
 
+  /** Ohne Demobetrieb startet kein Codex-Prozess */
   @Test
   void reportsTheAssistantAsUnavailableWhenTheDemoIsOff() {
     var disabled =
