@@ -28,6 +28,9 @@ Eine Entschuldigung für die unentschuldigten Unterrichtsminuten einer Person zw
 **Entschuldigungsvorschlag**:
 Eine zur Bestätigung vorgelegte Entschuldigung mit der ausgewählten Person, ihrem Umfang und den betroffenen Fehlminuten je Tag. Der Umfang ist eine **befristete Entschuldigung**, ein ganzer Schultag oder mit Attest mehrere Schultage; künftige ganze Tage werden als **Vormerkung** eingetragen.
 
+**Entschuldigungsfrist**:
+Die drei Kalendertage nach einem Fehltag, in denen eine Entschuldigung als fristgerecht gilt. Danach ist die Lehrkraft nicht mehr verpflichtet, sie anzunehmen; die Weboberfläche weist darauf hin und bucht erst nach ausdrücklicher Bestätigung.
+
 **Fehlzeitenkonto**:
 Die je Person aufsummierten entschuldigten und unentschuldigten Fehlminuten eines Blockplans. Aus ihm ergeben sich die Zeugniswerte.
 

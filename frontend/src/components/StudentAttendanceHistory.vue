@@ -39,6 +39,11 @@ import {
   toIsoDate,
   todayInBerlin
 } from '@/dateTime'
+import {
+  confirmLateExcuse,
+  isExcusingStatus,
+  withLateExcuseWarning
+} from '@/excuseDeadline'
 import { showNotice } from '@/notice'
 
 const props = defineProps<{
@@ -469,24 +474,34 @@ async function submitDay() {
   } else if (action.value === 'excuse') {
     if (!entry.canExcuseOpenAbsences) return
     if (
-      !(await confirmAction({
-        title: 'Offene Fehlzeiten entschuldigen?',
-        message: `Alle noch unentschuldigten Fehlminuten am ${formatDay(entry.date)} werden entschuldigt.`,
-        confirmLabel: 'Entschuldigen'
-      }))
+      !(await confirmAction(
+        withLateExcuseWarning(
+          {
+            title: 'Offene Fehlzeiten entschuldigen?',
+            message: `Alle noch unentschuldigten Fehlminuten am ${formatDay(entry.date)} werden entschuldigt.`,
+            confirmLabel: 'Entschuldigen'
+          },
+          entry.date
+        )
+      ))
     )
       return
     success = `Offene Fehlzeiten am ${formatDay(entry.date)} entschuldigt.`
     send = () => excuseOpenAbsences(id, entry.date)
   } else if (wholeSchoolDay.value) {
     if (
-      !(await confirmAction({
-        title: planning
-          ? 'Ganzen Schultag vormerken?'
-          : 'Ganzen Schultag entschuldigen?',
-        message: `Der ganze Schultag am ${formatDay(entry.date)} wird ${planning ? 'als entschuldigt vorgemerkt' : 'entschuldigt'}.`,
-        confirmLabel: planning ? 'Vormerken' : 'Entschuldigen'
-      }))
+      !(await confirmAction(
+        withLateExcuseWarning(
+          {
+            title: planning
+              ? 'Ganzen Schultag vormerken?'
+              : 'Ganzen Schultag entschuldigen?',
+            message: `Der ganze Schultag am ${formatDay(entry.date)} wird ${planning ? 'als entschuldigt vorgemerkt' : 'entschuldigt'}.`,
+            confirmLabel: planning ? 'Vormerken' : 'Entschuldigen'
+          },
+          entry.date
+        )
+      ))
     )
       return
     success = planning
@@ -505,6 +520,8 @@ async function submitDay() {
     if (invalidStatusTime.value) return
     if (crossesNow.value) return
     const chosen = status.value
+    if (isExcusingStatus(chosen) && !(await confirmLateExcuse(entry.date)))
+      return
     success = planning
       ? `${statusLabel(chosen)} für ${startsAt.value}–${endsAt.value} Uhr vorgemerkt.`
       : `${statusLabel(chosen)} für ${startsAt.value}–${endsAt.value} Uhr gespeichert.`
