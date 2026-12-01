@@ -140,7 +140,6 @@ it('zeigt die Woche eines Schülers und entschuldigt alle offenen Fehlzeiten des
       .map((cell) => cell.text())
       .slice(1, 5)
   ).toEqual(['20 Min.', '20 Min.', '0 Min.', '20 Min.'])
-  wrapper.unmount()
 })
 
 it('blättert zwei Kalenderwochen vor und merkt nur die erlaubten Status vor', async () => {
@@ -253,7 +252,6 @@ it('blättert zwei Kalenderwochen vor und merkt nur die erlaubten Status vor', a
     expect.objectContaining({ method: 'POST', body: '{}' })
   )
   expect(wrapper.emitted('corrected')).toBeUndefined()
-  wrapper.unmount()
 })
 
 it('bietet Fehlminuten nur an, solange welche offen sein können, und nimmt nur ganze Zahlen an', async () => {
@@ -311,5 +309,66 @@ it('bietet Fehlminuten nur an, solange welche offen sein können, und nimmt nur 
 
   expect(wrapper.get('form [role="alert"]').text()).toContain('ganze Zahl')
   expect(fetchMock).toHaveBeenCalledTimes(1)
-  wrapper.unmount()
 })
+
+it.each([
+  [
+    'einem Konflikt',
+    Response.json({ code: 'ATTENDANCE_BOOKING_CHANGED' }, { status: 409 }),
+    'bereits mit anderen Minuten gespeichert',
+    3
+  ],
+  [
+    'einer abgelehnten Eingabe',
+    Response.json({ code: 'INVALID_ATTENDANCE_DATE' }, { status: 400 }),
+    'Für dieses Datum ist die Änderung nicht möglich',
+    2
+  ],
+  [
+    'gescheitertem Neuladen nach dem Speichern',
+    Response.json({ changed: true }),
+    'Gespeichert. Die Woche konnte nicht aktualisiert werden.',
+    3
+  ]
+])(
+  'meldet nach %s den passenden Hinweis und lädt die Woche nur bei Bedarf neu',
+  async (_, answer, message, calls) => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-09-15T07:00:00Z'))
+    const week = {
+      startsOn: '2026-09-14',
+      endsOn: '2026-09-20',
+      days: [
+        historyDay({
+          unexcusedMinutes: 20,
+          excusedMinutes: 0,
+          absenceLevel: 'PARTIAL',
+          editable: true,
+          plannedMinutes: 90,
+          canExcuseOpenAbsences: true
+        })
+      ]
+    }
+    // Nach der Antwort auf die Buchung scheitert jedes weitere Laden
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(week))
+      .mockResolvedValueOnce(answer)
+      .mockResolvedValue(new Response(null, { status: 500 }))
+    stubFetch(fetchMock)
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = mount(StudentAttendanceHistory, {
+      props: { studentId: 4 },
+      global: { plugins: [PrimeVue] }
+    })
+    await flushPromises()
+
+    await wrapper.get('button.day-select').trigger('click')
+    await wrapper.get('form select').setValue('excuse')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledTimes(calls)
+    expect(wrapper.get('[role="alert"]').text()).toContain(message)
+  }
+)

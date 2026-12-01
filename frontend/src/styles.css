@@ -114,6 +114,40 @@ select {
   --p-button-text-danger-color: #9f2837;
 }
 
+/* Reiter auf den Seiten Planung und Logs */
+.page-tabs {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  --p-tabs-tablist-background: transparent;
+  --p-tabs-tablist-border-color: var(--line);
+  --p-tabs-tab-padding: 0.75rem clamp(0.375rem, 2vw, 1.25rem);
+}
+
+.page-tabs .p-tablist {
+  min-width: 0;
+}
+
+.page-tabs .p-tab {
+  min-height: 44px;
+}
+
+.page-tabs .p-tabpanels {
+  min-width: 0;
+  --p-tabs-tabpanel-background: transparent;
+  --p-tabs-tabpanel-padding: 0;
+}
+
+/* Link „Zur …“ zurück zur übergeordneten Seite */
+.back-link {
+  display: inline-flex;
+  width: fit-content;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent-ink);
+  text-underline-offset: 3px;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;

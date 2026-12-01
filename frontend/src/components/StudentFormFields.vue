@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import InputText from 'primevue/inputtext'
 import { ref } from 'vue'
-import GermanDateInput from './GermanDateInput.vue'
+import InputText from 'primevue/inputtext'
+
 import type { Student } from '@/api/students'
-import { todayInBerlin } from '@/api/attendance'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import { todayInBerlin } from '@/dateTime'
 
 const props = defineProps<{ student?: Student }>()
 // Das Formular entsteht bei jedem Öffnen neu und liest den Wert einmal

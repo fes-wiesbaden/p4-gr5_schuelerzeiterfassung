@@ -5,7 +5,6 @@ import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
 
 import {
-  AssistantRequestError,
   confirmExcusal,
   previewExcusal,
   type ExcusalDay,
@@ -15,18 +14,13 @@ import {
   type ExcusalScope,
   type ExcusalStatus
 } from '@/api/assistant'
-import {
-  loadClasses,
-  STATUS_LABELS,
-  todayInBerlin,
-  type SchoolClass
-} from '@/api/attendance'
-import { errorText, loadData } from '@/api/client'
+import { loadClasses, STATUS_LABELS, type SchoolClass } from '@/api/attendance'
+import { ApiError, errorText, loadData } from '@/api/client'
 import {
   classOfNamedStudent,
   matchesName,
   normalizeName,
-  studentLabel,
+  personLabel,
   type Student as StudentRecord
 } from '@/api/students'
 import GermanDateInput from '@/components/GermanDateInput.vue'
@@ -39,12 +33,13 @@ import {
   isClockTime,
   timeHint,
   toCalendarDate,
-  toIsoDate
+  toIsoDate,
+  todayInBerlin
 } from '@/dateTime'
 
 const props = defineProps<{ hint: ExcusalHint }>()
 const emit = defineEmits<{
-  confirmed: [impact: ExcusalImpact]
+  confirmed: [impact: ExcusalImpact, studentName: string]
   cancel: []
 }>()
 
@@ -107,7 +102,7 @@ const selectedStudent = computed(() =>
 // Erster Grund, der eine Vorschau verhindert. Leer bedeutet: alles vollständig
 const previewProblem = computed(() => {
   if (!classId.value) return 'Wähle zuerst eine Klasse aus.'
-  if (!studentId.value) return 'Wähle eine Schülerin oder einen Schüler aus.'
+  if (!studentId.value) return 'Wähle einen Schüler aus.'
   const dateLabel = scope.value === 'range' ? 'Erster Tag' : 'Datum'
   if (!date.value) return `„${dateLabel}“: ${dateHint}`
   if (scope.value === 'time') {
@@ -161,7 +156,7 @@ const previewRows = computed(() => {
 const nameCounts = computed(() => {
   const counts = new Map<string, number>()
   for (const student of students.value) {
-    const name = normalizeName(studentLabel(student))
+    const name = normalizeName(personLabel(student))
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   return counts
@@ -176,7 +171,7 @@ function previewLabel(day: ExcusalDay) {
 
 // Gleichnamige Personen unterscheidet das Geburtsdatum
 function label(student: Student) {
-  const name = studentLabel(student)
+  const name = personLabel(student)
   return (nameCounts.value.get(normalizeName(name)) ?? 0) > 1
     ? `${name} · ${formatDate(student.birthDate)}`
     : name
@@ -278,22 +273,29 @@ async function calculatePreview() {
     await nextTick()
     previewPanel.value?.scrollIntoView?.({ block: 'nearest' })
   } catch (failure) {
-    error.value = errorText(failure, 'Vorschau fehlgeschlagen.')
+    error.value = errorText(
+      failure,
+      'Die Vorschau konnte nicht berechnet werden. Prüfe die Verbindung.'
+    )
   } finally {
     busy.value = false
   }
 }
 
 async function book() {
-  if (!preview.value?.id || busy.value) return
+  if (!preview.value?.id || !selectedStudent.value || busy.value) return
+  const name = personLabel(selectedStudent.value)
   busy.value = true
   error.value = ''
   try {
-    emit('confirmed', await confirmExcusal(preview.value.id))
+    emit('confirmed', await confirmExcusal(preview.value.id), name)
   } catch (failure) {
-    error.value = errorText(failure, 'Buchung fehlgeschlagen.')
+    error.value = errorText(
+      failure,
+      'Die Buchung konnte nicht bestätigt werden. Prüfe die Verbindung.'
+    )
     if (
-      failure instanceof AssistantRequestError &&
+      failure instanceof ApiError &&
       failure.status >= 400 &&
       failure.status < 500
     ) {
@@ -327,13 +329,13 @@ onUnmounted(() => classRequest.abort())
           </select>
         </label>
         <label>
-          Schüler/in
+          Schüler
           <select
             v-model="studentId"
             required
             :disabled="loadingStudents || !students.length"
           >
-            <option :value="undefined" disabled>Schüler/in auswählen</option>
+            <option :value="undefined" disabled>Schüler auswählen</option>
             <option
               v-for="student in students"
               :key="student.id"
@@ -408,7 +410,7 @@ onUnmounted(() => classRequest.abort())
       <PageError v-else-if="selectionError" :message="selectionError" />
       <p v-else-if="!classes.length">Es sind keine Klassen verfügbar.</p>
       <p v-else-if="classId && !students.length">
-        In dieser Klasse sind keine Schülerinnen und Schüler erfasst.
+        In dieser Klasse sind keine Schüler erfasst.
       </p>
       <PageError :message="error" />
       <div class="excusal__actions">

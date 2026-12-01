@@ -52,6 +52,5 @@ it.each([
     ])
     expect(fetchMock.mock.calls[2][1].headers['X-XSRF-TOKEN']).toBe('csrf-test')
     expect(router.currentRoute.value.fullPath).toBe(target)
-    wrapper.unmount()
   }
 )

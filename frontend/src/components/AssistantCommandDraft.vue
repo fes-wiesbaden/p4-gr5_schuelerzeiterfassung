@@ -88,9 +88,11 @@ function fieldProblem(field: Field) {
         : `Wähle bei ${name} einen Eintrag aus.`
     default: {
       const limit = field.length ?? 100
-      return value.length <= limit
-        ? ''
-        : `${name} darf höchstens ${limit} Zeichen lang sein.`
+      if (value.length > limit)
+        return `${name} darf höchstens ${limit} Zeichen lang sein.`
+      return field.minLength && value.trim().length < field.minLength
+        ? `${name} braucht mindestens ${field.minLength} Zeichen.`
+        : ''
     }
   }
 }

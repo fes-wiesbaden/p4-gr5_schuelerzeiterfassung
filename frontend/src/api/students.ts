@@ -1,5 +1,3 @@
-import type { SchoolClass } from './attendance'
-
 export interface Student {
   id: number
   firstName: string
@@ -17,19 +15,12 @@ export interface Student {
   unexcusedPartialMinutes: number
 }
 
-// Klasse aus /api/classes mit ihrer Klassenleitung
-export interface StudentClass extends SchoolClass {
-  classTeacherId: number
-}
-
 type Named = Pick<Student, 'firstName' | 'lastName'>
 
 // „Nachname, Vorname“; ohne Vornamen nur der Nachname, ohne hängendes Komma
 export function personLabel(person: Named) {
   return [person.lastName, person.firstName].filter(Boolean).join(', ')
 }
-
-export const studentLabel = personLabel
 
 // Vergleichsform für Namen: ohne Groß-/Kleinschreibung und doppelte Leerzeichen
 export function normalizeName(value = '') {
@@ -48,16 +39,21 @@ export function searchKey(value: string) {
     .replace(/[\u0300-\u036f]/g, '')
 }
 
-// Durchsuchbarer Text, der Umschreibungen in beide Richtungen findet:
-// „krueger“ und „kruger“ finden „Krüger“, „müller“ findet „Mueller“
-export function searchableText(value: string) {
-  const key = searchKey(value)
-  const digraphs = value
+// Kleinschreibung mit umschriebenen Umlauten: „Müller“ wird „mueller“
+function withDigraphs(value: string) {
+  return value
     .toLocaleLowerCase('de-DE')
     .replace(/ä/g, 'ae')
     .replace(/ö/g, 'oe')
     .replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss')
+}
+
+// Durchsuchbarer Text, der Umschreibungen in beide Richtungen findet:
+// „krueger“ und „kruger“ finden „Krüger“, „müller“ findet „Mueller“
+export function searchableText(value: string) {
+  const key = searchKey(value)
+  const digraphs = withDigraphs(value)
   // Gesucht wird mit searchKey, das aus „ü“ ein „u“ macht
   const withoutDigraphs = key
     .replace(/ae/g, 'a')
@@ -66,16 +62,17 @@ export function searchableText(value: string) {
   return `${key} ${searchKey(digraphs)} ${withoutDigraphs}`
 }
 
-// Vergleichsform für Klassenkürzel: zusätzlich ohne Leerzeichen, „10/11 BE“ = „10/11be“
+// Vergleichsform für Klassenkürzel wie im Backend (TimetableDraftService.normalize):
+// ohne Groß-/Kleinschreibung, Leer- und Sonderzeichen, „10/11 BE“ = „10-11be“
 export function classCodeKey(value = '') {
-  return normalizeName(value).replace(/ /g, '')
+  return withDigraphs(value).replace(/[^\p{L}\p{N}]/gu, '')
 }
 
 // Passt ein Name in der Form „Vorname Nachname“ oder „Nachname, Vorname“?
 export function matchesName(student: Named, name: string) {
   const target = normalizeName(name)
   return [
-    studentLabel(student),
+    personLabel(student),
     `${student.firstName} ${student.lastName}`
   ].some((candidate) => normalizeName(candidate) === target)
 }

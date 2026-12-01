@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import {
   computed,
   defineAsyncComponent,
@@ -11,17 +10,16 @@ import {
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
-import { changeData, getJson, loadData } from '@/api/client'
-import {
-  formatAbsenceTotals,
-  type Student,
-  type StudentClass
-} from '@/api/students'
-import { formatDate } from '@/dateTime'
-import { confirmAction } from '@/confirm'
-import { showNotice } from '@/notice'
+
+import { loadClasses, type SchoolClass } from '@/api/attendance'
+import { changeData, errorText, getJson, loadData } from '@/api/client'
+import { formatAbsenceTotals, personLabel, type Student } from '@/api/students'
+import PageError from '@/components/PageError.vue'
 import StudentFormFields from '@/components/StudentFormFields.vue'
 import StudentRfidCards from '@/components/StudentRfidCards.vue'
+import { confirmAction } from '@/confirm'
+import { formatDate } from '@/dateTime'
+import { showNotice } from '@/notice'
 import { useAuthStore } from '@/stores/auth'
 
 const StudentAttendanceHistory = defineAsyncComponent(
@@ -33,7 +31,7 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const student = ref<Student>()
-const schoolClass = ref<StudentClass>()
+const schoolClass = ref<SchoolClass>()
 const staffId = ref<number>()
 const loading = ref(true)
 const editing = ref(false)
@@ -106,7 +104,7 @@ watch(
       if (!response.ok) throw new Error()
       const data: Student = await response.json()
       const [classes, currentStaffId] = await Promise.all([
-        loadData<StudentClass[]>('/api/classes'),
+        loadClasses(),
         auth.isAdmin ? undefined : loadData<number>('/api/staff-id')
       ])
       if (!current) return
@@ -186,10 +184,12 @@ async function save(event: Event) {
         await closeEditor()
       }
     }
-  } catch (e) {
+  } catch (failure) {
     if (props.studentId === id) {
-      actionError.value =
-        e instanceof Error ? e.message : 'Speichern fehlgeschlagen.'
+      actionError.value = errorText(
+        failure,
+        'Speichern fehlgeschlagen. Prüfe die Verbindung.'
+      )
     }
   } finally {
     if (props.studentId === id) busy.value = false
@@ -202,7 +202,7 @@ async function remove() {
   if (!data || data.id !== id || !canManage.value || busy.value) return
   if (
     !(await confirmAction({
-      title: `${data.firstName} ${data.lastName} löschen?`,
+      title: `${personLabel(data)} löschen?`,
       message:
         'Der Schüler wird dauerhaft gelöscht. Das ist nur möglich, solange keine Anwesenheitsdaten vorliegen.',
       confirmLabel: 'Löschen',
@@ -215,17 +215,20 @@ async function remove() {
   actionError.value = ''
   try {
     await changeData(`/api/students/${id}`, 'DELETE')
-    showNotice(`${data.firstName} ${data.lastName} wurde gelöscht.`)
     if (props.studentId === id) {
       await router.replace({
         name: 'schueler',
         query: { klasse: data.classId }
       })
     }
-  } catch (e) {
+    // Erst nach dem Seitenwechsel, denn der schließt ältere Meldungen
+    showNotice(`${personLabel(data)} gelöscht.`)
+  } catch (failure) {
     if (props.studentId === id) {
-      actionError.value =
-        e instanceof Error ? e.message : 'Löschen fehlgeschlagen.'
+      actionError.value = errorText(
+        failure,
+        'Löschen fehlgeschlagen. Prüfe die Verbindung.'
+      )
     }
   } finally {
     if (props.studentId === id) busy.value = false
@@ -235,7 +238,7 @@ async function remove() {
 
 <template>
   <section class="student-detail">
-    <RouterLink class="back" :to="returnTo">
+    <RouterLink class="back-link" :to="returnTo">
       <i class="pi pi-arrow-left" aria-hidden="true" />
       {{
         fromLive
@@ -341,15 +344,6 @@ async function remove() {
   display: grid;
   gap: 22px;
   min-width: 0;
-}
-
-.back {
-  display: inline-flex;
-  width: fit-content;
-  align-items: center;
-  gap: 8px;
-  color: var(--accent-ink);
-  text-underline-offset: 3px;
 }
 
 .profile-header,

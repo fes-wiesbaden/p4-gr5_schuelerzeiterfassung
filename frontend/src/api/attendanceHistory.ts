@@ -1,4 +1,4 @@
-import { deleteResource, loadData, postJson } from './client'
+import { changeData, loadData } from './client'
 
 // Ein Tag der Wochenhistorie wie im Backend-Record HistoryDay
 export interface HistoryDay {
@@ -54,9 +54,11 @@ export function loadAttendanceWeek(studentId: number, date: string) {
   )
 }
 
+// Die Änderungen liefern `{ changed }`; false heißt, der Tag war schon so eingetragen
 export function excuseOpenAbsences(studentId: number, date: string) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/open-absence-excuses`,
+    'POST',
     {}
   )
 }
@@ -68,15 +70,17 @@ export function addManualAbsence(
   requestId: string,
   note: string
 ) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`,
+    'POST',
     { minutes, requestId, note }
   )
 }
 
 export function excuseSchoolDay(studentId: number, date: string) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/school-day-excuses`,
+    'POST',
     {}
   )
 }
@@ -88,15 +92,17 @@ export function correctStatusPeriod(
   startsAt: string,
   endsAt: string
 ) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/status-periods`,
+    'POST',
     { status, startsAt, endsAt }
   )
 }
 
 export function removeManualAbsence(studentId: number, date: string) {
-  return deleteResource(
-    `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`
+  return changeData(
+    `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`,
+    'DELETE'
   )
 }
 

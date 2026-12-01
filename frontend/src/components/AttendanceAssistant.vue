@@ -21,6 +21,7 @@ import {
 } from '@/api/assistantCommands'
 import { errorText } from '@/api/client'
 import {
+  IMAGE_TYPES,
   imageProblem,
   readTimetableImage,
   timetableDraft,
@@ -39,6 +40,8 @@ import { useAuthStore } from '@/stores/auth'
 type TranscriptItem = ChatMessage & {
   link?: { label: string; to: RouteLocationRaw }
   local?: boolean
+  // Der Link führt zum Stundenplan-Entwurf und gilt nur, solange es ihn gibt
+  draftLink?: boolean
 }
 
 const auth = useAuthStore()
@@ -286,7 +289,7 @@ async function ask(question: string) {
     if (!request.signal.aborted)
       error.value = errorText(
         failure,
-        'Die Frage konnte nicht gesendet werden.'
+        'Die Frage konnte nicht gesendet werden. Prüfe die Verbindung.'
       )
   } finally {
     answering.value = false
@@ -344,7 +347,7 @@ async function readTimetable(event: Event) {
     if (!request.signal.aborted)
       error.value = errorText(
         failure,
-        'Der Stundenplan konnte nicht gelesen werden.'
+        'Das Bild konnte nicht hochgeladen werden. Prüfe die Verbindung.'
       )
   } finally {
     answering.value = false
@@ -385,6 +388,7 @@ async function openTimetableDraft(target: ClassTarget) {
       label: 'Stundenplan-Entwurf öffnen',
       to: { name: 'stundenplan-entwurf' }
     },
+    draftLink: true,
     local: true
   })
   await close(false)
@@ -414,13 +418,11 @@ function sendOnEnter(event: KeyboardEvent) {
   void ask(input.value)
 }
 
-function onConfirmed(impact: ExcusalImpact) {
+function onConfirmed(impact: ExcusalImpact, studentName: string) {
   draft.value = undefined
   const pending = impact.days.filter(({ pending }) => pending).length
   const booked = impact.days.length - pending
-  const sentence = booked
-    ? 'Entschuldigung gebucht.'
-    : 'Entschuldigung vorgemerkt.'
+  const sentence = `Entschuldigung für ${studentName} ${booked ? 'gebucht' : 'vorgemerkt'}.`
   const pendingText =
     pending && booked ? ` Weitere Schultage vorgemerkt: ${pending}.` : ''
   messages.value.push({
@@ -560,7 +562,7 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
               }}</span>
               <p>{{ message.content }}</p>
               <RouterLink
-                v-if="message.link"
+                v-if="message.link && (!message.draftLink || timetableDraft)"
                 class="assistant__link"
                 :to="message.link.to"
                 @click="close(false)"
@@ -650,7 +652,7 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
               ref="imageInput"
               class="visually-hidden"
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              :accept="IMAGE_TYPES.join(',')"
               aria-label="Bild eines Stundenplans hochladen"
               tabindex="-1"
               @change="readTimetable"

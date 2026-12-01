@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
@@ -8,25 +7,13 @@ import DataTable from 'primevue/datatable'
 import DatePicker from 'primevue/datepicker'
 import InputText from 'primevue/inputtext'
 import Tag from 'primevue/tag'
-import GermanTimeInput from './GermanTimeInput.vue'
+
 import {
   STATUS_HINTS,
   STATUS_LABELS,
-  berlinTime,
   statusLabel,
-  todayInBerlin,
   type AttendanceStatus
 } from '@/api/attendance'
-import { API_ERRORS } from '@/api/client'
-import { formatTime } from '@/api/planning'
-import {
-  formatCalendarWeek,
-  timePattern,
-  toCalendarDate,
-  toIsoDate
-} from '@/dateTime'
-import { confirmAction } from '@/confirm'
-import { showNotice } from '@/notice'
 import {
   addManualAbsence,
   correctStatusPeriod,
@@ -39,6 +26,20 @@ import {
   type HistoryDay,
   type HistoryWeek
 } from '@/api/attendanceHistory'
+import { ApiError, errorText } from '@/api/client'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import { confirmAction } from '@/confirm'
+import {
+  berlinTime,
+  formatCalendarWeek,
+  formatTime,
+  isClockTime,
+  toCalendarDate,
+  toIsoDate,
+  todayInBerlin
+} from '@/dateTime'
+import { showNotice } from '@/notice'
 
 const props = defineProps<{
   studentId: number
@@ -69,7 +70,8 @@ function canSelectDay(entry: HistoryDay) {
   )
 }
 
-// shortcut: „heute“ gilt ab dem Laden; über Mitternacht offene Profile rechnen bis zum Neuladen mit dem Vortag
+// Vereinfachung: „heute“ gilt ab dem Laden. Über Mitternacht offene Profile
+// rechnen bis zum Neuladen mit dem Vortag
 const today = toCalendarDate(todayInBerlin())!
 const lastPreview = new Date(today)
 const daysUntilSunday = (7 - today.getDay()) % 7
@@ -172,9 +174,8 @@ const planningStatus = computed(() => {
   return startsAt.value > berlinTime(new Date())
 })
 // Das Formular prüft selbst (novalidate), damit jeder Fehler hier erklärt wird
-const clock = new RegExp(`^${timePattern}$`)
 const validTimes = computed(
-  () => clock.test(startsAt.value) && clock.test(endsAt.value)
+  () => isClockTime(startsAt.value) && isClockTime(endsAt.value)
 )
 const invalidStatusTime = computed(() =>
   Boolean(
@@ -404,22 +405,6 @@ watch(
   { immediate: true }
 )
 
-// Bekannte Fehlercodes erklärt das gemeinsame Wörterbuch, sonst der HTTP-Status
-function failureText(
-  code: string | undefined,
-  httpStatus: number,
-  planning: boolean
-) {
-  if (code && API_ERRORS[code]) return API_ERRORS[code]
-  if (httpStatus === 409)
-    return 'Der Tag wurde inzwischen geändert oder ist gesperrt. Lade die Seite neu und versuch es erneut.'
-  if (planning && httpStatus === 400)
-    return 'Wähle einen künftigen Zeitraum mit Unterricht.'
-  if (httpStatus === 403) return 'Dafür fehlt dir die Berechtigung.'
-  if (httpStatus === 404) return 'Der Datensatz wurde nicht gefunden.'
-  return 'Die Änderung konnte nicht gespeichert werden. Prüfe Zeitraum und Status.'
-}
-
 async function submitDay() {
   const entry = day.value
   const date = selectedDate.value
@@ -427,7 +412,7 @@ async function submitDay() {
   const id = props.studentId
   const planning = action.value === 'status' && planningStatus.value
   formHint.value = ''
-  let send: () => Promise<Response>
+  let send: () => Promise<{ changed?: boolean } | null>
   let requestKey: string | undefined
   let success = 'Änderung gespeichert.'
   if (action.value === 'minutes') {
@@ -532,33 +517,36 @@ async function submitDay() {
   const fail = (message: string) => {
     saveError.value = { date: entry.date, message }
   }
+  let saved = false
+  let conflict = false
   try {
-    const response = await send()
-    const body: { code?: string; changed?: boolean } = await response
-      .json()
-      .catch(() => ({}))
-    if (!response.ok) {
-      fail(failureText(body.code, response.status, planning))
-      // Nach einem Konflikt zeigt die neu geladene Woche den aktuellen Stand
-      if (response.status !== 409) return
-    } else {
-      if (requestKey) manualRequests.delete(requestKey)
-      resetForm()
-      showNotice(
-        body.changed === false
-          ? 'Keine Änderung nötig – der Tag war bereits so eingetragen.'
-          : success
+    const result = await send()
+    saved = true
+    if (requestKey) manualRequests.delete(requestKey)
+    resetForm()
+    showNotice(
+      result?.changed === false
+        ? 'Keine Änderung nötig – der Tag war bereits so eingetragen.'
+        : success
+    )
+    refreshCalendar()
+    if (!planning) emit('corrected')
+  } catch (failure) {
+    fail(
+      errorText(
+        failure,
+        'Die Änderung konnte nicht bestätigt werden. Prüfe die Verbindung.'
       )
-      refreshCalendar()
-      if (!planning) emit('corrected')
-    }
-    try {
+    )
+    conflict = failure instanceof ApiError && failure.status === 409
+  }
+  try {
+    // Nach Erfolg oder Konflikt zeigt die neu geladene Woche den aktuellen Stand
+    if (saved || conflict)
       week.value = await loadAttendanceWeek(id, toIsoDate(date))
-    } catch {
-      fail('Die Woche konnte nicht aktualisiert werden.')
-    }
   } catch {
-    fail('Die Änderung konnte nicht bestätigt werden. Prüfe die Verbindung.')
+    // Der Konflikthinweis bleibt stehen; nach Erfolg muss „Gespeichert“ sichtbar sein
+    if (saved) fail('Gespeichert. Die Woche konnte nicht aktualisiert werden.')
   } finally {
     saving.value = false
   }
@@ -818,7 +806,7 @@ async function submitDay() {
                   <label>
                     Status
                     <select v-model="status">
-                      <option value="" disabled>Status wählen</option>
+                      <option value="" disabled>Status auswählen</option>
                       <option
                         v-for="item in statusOptions"
                         :key="item.value"
@@ -1044,7 +1032,7 @@ async function submitDay() {
 
 .calendar-day--absent {
   background: #ffd9a8;
-  color: #6b3a00;
+  color: var(--warning);
   font-weight: 700;
 }
 
@@ -1127,7 +1115,7 @@ async function submitDay() {
 }
 
 .history-table :deep(.history-partial) {
-  --history-row-background: #fff5e7;
+  --history-row-background: var(--warning-soft);
 }
 
 .history-table :deep(.history-full > td),

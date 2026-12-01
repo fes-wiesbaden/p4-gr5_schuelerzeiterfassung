@@ -117,7 +117,6 @@ it('behält den Filter beim Klassenwechsel und ignoriert verspätete Antworten',
   expect(results.attributes()).not.toHaveProperty('inert')
   expect(results.text()).toContain('Schüler C')
   expect(results.text()).not.toContain('Schüler B')
-  wrapper.unmount()
 })
 
 it('ändert und löscht einen Eintrag unter seiner eigenen Adresse', async () => {
@@ -156,5 +155,34 @@ it('ändert und löscht einen Eintrag unter seiner eigenen Adresse', async () =>
   )
   expect(notice.value).toBe('Raum gelöscht.')
   expect(wrapper.text()).toContain('Keine Einträge vorhanden.')
-  wrapper.unmount()
+})
+
+it('nennt beim Sammelcode MASTER_DATA_CONFLICT je Aktion den passenden Grund', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(Response.json([{ id: 7, name: 'R01' }]))
+      .mockImplementation(() =>
+        Promise.resolve(
+          Response.json({ code: 'MASTER_DATA_CONFLICT' }, { status: 409 })
+        )
+      )
+  )
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const wrapper = mount(MasterDataList, {
+    global: { plugins: [PrimeVue] },
+    props: rooms,
+    slots: { form: '<input name="roomNumber" value="R01">' }
+  })
+  await flushPromises()
+
+  await wrapper.get('button[aria-label="Löschen: R01"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('wird noch verwendet')
+
+  await wrapper.get('button.primary').trigger('click')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(wrapper.get('[role="alert"]').text()).toContain('bereits vorhanden')
 })

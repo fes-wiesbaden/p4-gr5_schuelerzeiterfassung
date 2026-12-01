@@ -23,6 +23,7 @@ const audits = {
     {
       id: 4,
       occurredAt: '2026-09-14T07:00:00Z',
+      recordedAt: '2026-09-14T07:05:00Z',
       eventType: 'STATUS_CHANGE',
       student: 'Beispiel, Erika',
       classCode: 'KL-A',
@@ -54,12 +55,8 @@ describe('LogsView', () => {
         disconnect() {}
       }
     )
-    fetchMock.mockImplementation(
-      async (url: string) =>
-        new Response(JSON.stringify(url.includes('/audits') ? audits : scans), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' }
-        })
+    fetchMock.mockImplementation(async (url: string) =>
+      Response.json(url.includes('/audits') ? audits : scans)
     )
   })
 
@@ -98,17 +95,15 @@ describe('LogsView', () => {
     expect(params.get('to')).toBe('2026-09-14T22:00:00.000Z')
     expect(params.get('sort')).toBe('scannedAt')
     expect(params.get('direction')).toBe('desc')
-    wrapper.unmount()
   })
 
   it('beginnt nach der Zeitumstellung am richtigen Berliner Kalendertag', async () => {
     // In Berlin ist es bereits der 4. April, 00:30 Uhr.
     vi.setSystemTime(new Date('2026-04-03T22:30:00Z'))
-    const wrapper = await mountAs('lehrkraft')
+    await mountAs('lehrkraft')
     const params = urls()[0].searchParams
     expect(params.get('from')).toBe('2026-03-28T23:00:00.000Z')
     expect(params.get('to')).toBe('2026-04-04T22:00:00.000Z')
-    wrapper.unmount()
   })
 
   it('lädt die Audit-Logs erst beim Öffnen ihres Reiters', async () => {
@@ -125,8 +120,10 @@ describe('LogsView', () => {
       '/api/logs/audits'
     ])
     expect(wrapper.text()).toContain('Kraft, Lena (l.kraft)')
+    // „Wirkt ab“ 09:00 und „Gebucht am“ 09:05 Berliner Zeit
+    expect(wrapper.text()).toContain('14.09.2026, 09:00:00')
+    expect(wrapper.text()).toContain('14.09.2026, 09:05:00')
     expect(wrapper.text()).toContain('unentschuldigt -60, entschuldigt +60')
-    wrapper.unmount()
   })
 
   it('sendet Suche und Sortierung an das Backend und beginnt wieder bei Seite 1', async () => {
@@ -161,7 +158,6 @@ describe('LogsView', () => {
     expect(params.get('sort')).toBe('classCode')
     expect(params.get('page')).toBe('0')
     expect(params.get('search')).toBe('Erika')
-    wrapper.unmount()
   })
 
   it('springt zu einer vorhandenen Seite zurück, wenn der letzte Treffer entfällt', async () => {
@@ -178,7 +174,6 @@ describe('LogsView', () => {
     ])
     expect(wrapper.text()).toContain('Beispiel, Erika')
     expect(wrapper.find('.p-paginator').exists()).toBe(false)
-    wrapper.unmount()
   })
 
   it('sortiert mit dem abgeschickten Filter, nicht mit einer halb getippten Suche', async () => {
@@ -191,7 +186,6 @@ describe('LogsView', () => {
     await header.trigger('click')
     await flushPromises()
     expect(urls().at(-1)!.searchParams.has('search')).toBe(false)
-    wrapper.unmount()
   })
 
   it('filtert nach Uhrzeit, Bis gilt einschließlich der Minute', async () => {
@@ -204,7 +198,6 @@ describe('LogsView', () => {
     const params = urls().at(-1)!.searchParams
     expect(params.get('from')).toBe('2026-09-14T06:00:00.000Z')
     expect(params.get('to')).toBe('2026-09-14T07:31:00.000Z')
-    wrapper.unmount()
   })
 
   it('behält die Meldung zum ungültigen Zeitraum beim Sortieren', async () => {
@@ -220,7 +213,6 @@ describe('LogsView', () => {
     expect(urls().at(-1)!.searchParams.get('from')).toBe(
       '2026-09-07T22:00:00.000Z'
     )
-    wrapper.unmount()
   })
 
   it('akzeptiert Uhrzeiten mit Sekunden', async () => {
@@ -232,7 +224,6 @@ describe('LogsView', () => {
     expect(urls().at(-1)!.searchParams.get('from')).toBe(
       '2026-09-14T06:00:00.000Z'
     )
-    wrapper.unmount()
   })
 
   it('zeigt Zeitraum- und Ladefehler gemeinsam an', async () => {
@@ -249,7 +240,6 @@ describe('LogsView', () => {
     const alert = wrapper.get('[role="alert"]').text()
     expect(alert).toContain('gültigen Zeitraum')
     expect(alert).toContain('konnten nicht geladen werden')
-    wrapper.unmount()
   })
 
   it('zeigt nur die Antwort der neuesten Anfrage', async () => {
@@ -264,14 +254,8 @@ describe('LogsView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Beispiel, Erika')
 
-    answerSlowRequest(
-      new Response(JSON.stringify({ items: [], total: 0 }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      })
-    )
+    answerSlowRequest(Response.json({ items: [], total: 0 }))
     await flushPromises()
     expect(wrapper.text()).toContain('Beispiel, Erika')
-    wrapper.unmount()
   })
 })

@@ -72,7 +72,6 @@ it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe heru
     fetchMock.mock.calls.filter(([url]) => url === '/api/students')
   ).toHaveLength(1)
   expect(download).toHaveBeenCalledTimes(3)
-  wrapper.unmount()
 })
 
 it('erklärt, wenn eine Klasse heute keinen laufenden Unterrichtsblock hat', async () => {
@@ -87,5 +86,4 @@ it('erklärt, wenn eine Klasse heute keinen laufenden Unterrichtsblock hat', asy
   expect(wrapper.get('[role="alert"]').text()).toContain(
     'keinen laufenden Unterrichtsblock'
   )
-  wrapper.unmount()
 })

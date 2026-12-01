@@ -2,8 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
+
 import { loadClasses, type SchoolClass } from '@/api/attendance'
-import { apiErrorMessage, loadData, postJson, readProblem } from '@/api/client'
+import { errorText, expectOk, loadData, postJson } from '@/api/client'
 import { personLabel, type Student } from '@/api/students'
 import PageError from '@/components/PageError.vue'
 
@@ -76,28 +77,20 @@ async function download() {
   error.value = ''
   downloading.value = true
   try {
-    const response = await postJson('/api/attendance/export', {
-      classes: selection.value
-    })
-    if (!response.ok) {
-      error.value = apiErrorMessage(
-        (await readProblem(response)).code,
-        'CSV konnte nicht exportiert werden. Bitte Auswahl und Berechtigung prüfen.',
-        {
-          NO_ACTIVE_EXPORT_BLOCK:
-            'Mindestens eine ausgewählte Klasse hat heute keinen laufenden Unterrichtsblock.'
-        }
-      )
-      return
-    }
+    const response = await expectOk(
+      await postJson('/api/attendance/export', { classes: selection.value })
+    )
     const url = URL.createObjectURL(await response.blob())
     const link = document.createElement('a')
     link.href = url
     link.download = 'anwesenheit.csv'
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-  } catch {
-    error.value = 'CSV konnte nicht exportiert werden. Prüfe die Verbindung.'
+  } catch (failure) {
+    error.value = errorText(
+      failure,
+      'CSV konnte nicht exportiert werden. Prüfe die Verbindung.'
+    )
   } finally {
     downloading.value = false
   }

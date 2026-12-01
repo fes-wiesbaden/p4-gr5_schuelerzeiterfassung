@@ -1,16 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
+
 import {
   WEEKDAYS,
   allCancelled,
-  formatTime,
   type ScheduledLesson,
   type Slot,
   type TimetablePeriod
 } from '@/api/planning'
-import { formatDate } from '@/dateTime'
-import { todayInBerlin } from '@/api/attendance'
+import { formatDate, formatTime, todayInBerlin } from '@/dateTime'
 
 type Entry = ScheduledLesson & { slot?: Slot }
 
@@ -110,7 +109,7 @@ function clockLabel(seconds: number) {
   )
 }
 
-// Ohne hinterlegte Stundentafel ergibt sich das Raster aus den Unterrichtszeiten.
+// Ohne hinterlegte Stundentafel ergibt sich das Raster aus den Unterrichtszeiten
 const rows = computed(() => {
   const periods = (props.periods ?? []).map((period) => ({
     number: period.number,
@@ -492,7 +491,7 @@ td {
   width: fit-content;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #a3323c;
+  background: var(--danger-strong);
   color: #fff;
   font-size: 0.7rem;
   font-weight: 700;

@@ -136,7 +136,6 @@ it('legt den Entwurf erst nach Korrektur und Bestätigung an', async () => {
   })
   expect(timetableDraft.value).toBeUndefined()
   expect(wrapper.text()).toContain('ist angelegt')
-  wrapper.unmount()
 })
 
 it('markiert die vom Server abgelehnte Zeile und behält den Entwurf', async () => {
@@ -165,14 +164,16 @@ it('markiert die vom Server abgelehnte Zeile und behält den Entwurf', async () 
   expect(
     wrapper.findAll('.import__row')[1]!.classes('import__row--problem')
   ).toBe(true)
+  expect(wrapper.get('[role="alert"]').text()).toContain('Zeile 2:')
 
-  // Nach dem Umsortieren passt die gemeldete Zeilennummer nicht mehr
+  // Nach dem Umsortieren passt die gemeldete Zeilennummer nicht mehr:
+  // Markierung und Meldung entfallen gemeinsam
   await wrapper
     .findAll('button')
     .find((button) => button.text() === 'Nach Tag und Uhrzeit sortieren')!
     .trigger('click')
   expect(wrapper.find('.import__row--problem').exists()).toBe(false)
-  wrapper.unmount()
+  expect(wrapper.find('[role="alert"]').exists()).toBe(false)
 })
 
 it.each(['test-sitzung', 'andere-sitzung'])(
@@ -212,7 +213,6 @@ it.each(['test-sitzung', 'andere-sitzung'])(
       sameSession
     )
     expect(timetableDraft.value !== undefined).toBe(sameSession)
-    wrapper.unmount()
   }
 )
 
@@ -242,7 +242,6 @@ it('verwirft den vom Server als sitzungsfremd abgelehnten Entwurf mit Hinweis', 
   expect(wrapper.text()).toContain(
     'Die Sitzung des Entwurfs hat sich geändert.'
   )
-  wrapper.unmount()
 })
 
 it('übernimmt einen neuen Entwurf aus dem Chat auch bei offener Seite', async () => {
@@ -264,5 +263,4 @@ it('übernimmt einen neuen Entwurf aus dem Chat auch bei offener Seite', async (
   expect(
     wrapper.get<HTMLSelectElement>('.import__class-fields select').element.value
   ).toBe('4')
-  wrapper.unmount()
 })

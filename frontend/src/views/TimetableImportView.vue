@@ -4,14 +4,8 @@ import { useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 
-import PageError from '@/components/PageError.vue'
-import GermanDateInput from '@/components/GermanDateInput.vue'
-import GermanTimeInput from '@/components/GermanTimeInput.vue'
-import { todayInBerlin } from '@/api/attendance'
-import { classCodeKey } from '@/api/students'
-import { formatDate, timePattern, toCalendarDate, toIsoDate } from '@/dateTime'
-import TimetableGrid from '@/components/TimetableGrid.vue'
 import { WEEKDAYS } from '@/api/planning'
+import { classCodeKey } from '@/api/students'
 import {
   importTimetable,
   timetableDraft,
@@ -22,7 +16,18 @@ import {
   type ImportClass,
   type TimetableDraft
 } from '@/api/timetableImport'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import TimetableGrid from '@/components/TimetableGrid.vue'
 import { confirmAction } from '@/confirm'
+import {
+  formatDate,
+  isClockTime,
+  toCalendarDate,
+  toIsoDate,
+  todayInBerlin
+} from '@/dateTime'
 import { showNotice } from '@/notice'
 import { useAuthStore } from '@/stores/auth'
 
@@ -200,13 +205,11 @@ const periodText = computed(() =>
     ? `vom ${formatDate(validFrom.value)} bis ${formatDate(validUntil.value)}`
     : `ab dem ${formatDate(validFrom.value)} bis auf Weiteres`
 )
-const clock = new RegExp(`^${timePattern}$`)
-
 const order = new Map(WEEKDAYS.map((day, index) => [day.value, index]))
 
 function timeProblem(slot: DraftSlot): string {
-  if (!clock.test(slot.startsAt) || !clock.test(slot.endsAt))
-    return 'Beginn und Ende als Uhrzeit (HH:MM) eintragen.'
+  if (!isClockTime(slot.startsAt) || !isClockTime(slot.endsAt))
+    return 'Trag Beginn und Ende als Uhrzeit im Format HH:MM ein.'
   if (slot.startsAt >= slot.endsAt)
     return 'Das Ende muss nach dem Beginn liegen.'
   return ''
@@ -218,8 +221,8 @@ function problem(slot: DraftSlot): string {
   if (time) return time
   if (slot.roomId === null)
     return slot.roomNumber
-      ? `Raum „${slot.roomNumber}“ ist nicht in den Stammdaten – bitte einen Raum wählen.`
-      : 'Bitte einen Raum wählen.'
+      ? `Raum „${slot.roomNumber}“ ist nicht in den Stammdaten – wähle einen Raum.`
+      : 'Wähle einen Raum.'
   return ''
 }
 
@@ -301,9 +304,16 @@ const previewPeriods = computed(() => {
   })
 })
 
-// Die vom Server gemeldete Zeilennummer passt nach jeder Umordnung nicht mehr
-function sortSlots() {
+// Die vom Server gemeldete Zeilennummer passt nach jeder Umordnung nicht mehr.
+// Markierung und Meldung zu dieser Zeile entfallen deshalb gemeinsam
+function forgetFailedSlot() {
+  if (failedSlot.value === null) return
   failedSlot.value = null
+  error.value = ''
+}
+
+function sortSlots() {
+  forgetFailedSlot()
   draft.value?.slots.sort(
     (left, right) =>
       (order.get(left.weekday) ?? 0) - (order.get(right.weekday) ?? 0) ||
@@ -312,7 +322,7 @@ function sortSlots() {
 }
 
 function addSlot() {
-  failedSlot.value = null
+  forgetFailedSlot()
   draft.value?.slots.push({
     weekday: 'MONTAG',
     startsAt: '',
@@ -326,7 +336,7 @@ function addSlot() {
 }
 
 function removeSlot(index: number) {
-  failedSlot.value = null
+  forgetFailedSlot()
   draft.value?.slots.splice(index, 1)
 }
 
@@ -360,7 +370,7 @@ async function save() {
     return
   }
   if (openProblems.value) {
-    error.value = `Bei ${openProblems.value} ${openProblems.value === 1 ? 'Unterrichtszeit fehlt' : 'Unterrichtszeiten fehlen'} noch Angaben. Die betroffenen Zeilen sind markiert.`
+    error.value = `${openProblems.value} ${openProblems.value === 1 ? 'Unterrichtszeit ist' : 'Unterrichtszeiten sind'} noch unvollständig oder fehlerhaft. Die betroffenen Zeilen sind markiert.`
     return
   }
   const selection = classSelection()
@@ -432,7 +442,7 @@ async function save() {
 
 <template>
   <section class="import">
-    <RouterLink class="import__back" :to="{ name: 'planung' }">
+    <RouterLink class="back-link" :to="{ name: 'planung' }">
       <i class="pi pi-arrow-left" aria-hidden="true" /> Zum Stunden- und
       Blockplan
     </RouterLink>
@@ -491,7 +501,7 @@ async function save() {
           <label v-if="classMode === 'existing'">
             Klasse
             <select v-model="classId" :disabled="saving">
-              <option :value="null" disabled>Bitte wählen</option>
+              <option :value="null" disabled>Bitte auswählen</option>
               <option
                 v-for="entry in draft.classes"
                 :key="entry.id"
@@ -513,7 +523,7 @@ async function save() {
             <label>
               Klassenleitung
               <select v-model="classTeacherId" :disabled="saving">
-                <option :value="null" disabled>Bitte wählen</option>
+                <option :value="null" disabled>Bitte auswählen</option>
                 <option
                   v-for="teacher in draft.teachers"
                   :key="teacher.id"
@@ -526,7 +536,7 @@ async function save() {
             <label>
               Blockplan
               <select v-model="blockPlanId" :disabled="saving">
-                <option :value="null" disabled>Bitte wählen</option>
+                <option :value="null" disabled>Bitte auswählen</option>
                 <option
                   v-for="plan in draft.blockPlans"
                   :key="plan.id"
@@ -584,9 +594,9 @@ async function save() {
           />
         </header>
         <p v-if="openProblems" class="import__open">
-          Bei {{ openProblems }}
-          {{ openProblems === 1 ? 'Zeile fehlt' : 'Zeilen fehlen' }} noch
-          Angaben – sie sind markiert.
+          {{ openProblems }}
+          {{ openProblems === 1 ? 'Zeile ist' : 'Zeilen sind' }} noch
+          unvollständig oder fehlerhaft – sie sind markiert.
         </p>
         <div class="import__rows">
           <fieldset
@@ -653,8 +663,8 @@ async function save() {
                 <option :value="null" disabled>
                   {{
                     slot.roomNumber
-                      ? `Bitte wählen (gelesen: ${slot.roomNumber})`
-                      : 'Bitte wählen'
+                      ? `Bitte auswählen (gelesen: ${slot.roomNumber})`
+                      : 'Bitte auswählen'
                   }}
                 </option>
                 <option
@@ -737,12 +747,6 @@ async function save() {
   font-size: 1.15rem;
 }
 
-.import__back {
-  width: fit-content;
-  color: var(--accent-ink);
-  text-underline-offset: 3px;
-}
-
 .import__lead,
 .import__empty,
 .import__done {
@@ -757,19 +761,19 @@ async function save() {
 .import__done {
   display: grid;
   gap: 8px;
-  border-color: #bfe8cc;
-  background: #e7f6ec;
-  color: #14602f;
+  border-color: var(--success-line);
+  background: var(--success-soft);
+  color: var(--success);
 }
 
 .import__notes {
   max-width: 52rem;
   margin: 0;
   padding: 12px 16px 12px 34px;
-  border: 1px solid #f1d9a8;
+  border: 1px solid var(--warning-line);
   border-radius: var(--radius);
-  background: #fff5e7;
-  color: #6b3a00;
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: 0.92rem;
   line-height: 1.45;
 }

@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
+import { onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
-import MasterDataList from '@/components/MasterDataList.vue'
-import { ref, onMounted } from 'vue'
+
+import type { SchoolClass } from '@/api/attendance'
 import { loadData } from '@/api/client'
 import { personLabel } from '@/api/students'
+import MasterDataList from '@/components/MasterDataList.vue'
+import PageError from '@/components/PageError.vue'
 import { useAuthStore } from '@/stores/auth'
 
 type Option = { id: number; name: string }
 type Options = { blockPlans: Option[]; timetables: Option[] }
-type Row = { id: number; classCode: string; classTeacherId: number }
 
 const auth = useAuthStore()
 const options = ref<Options>()
@@ -33,7 +34,7 @@ async function loadOptions() {
 }
 onMounted(loadOptions)
 
-function label(row: Row) {
+function label(row: SchoolClass) {
   return row.classCode
 }
 </script>
@@ -90,6 +91,9 @@ function label(row: Row) {
       <label v-if="auth.isAdmin">
         Klassenleitung
         <select name="classTeacherId" required>
+          <option v-if="!row" value="" disabled selected>
+            Bitte auswählen
+          </option>
           <option
             v-for="teacher in teachers"
             :key="teacher.id"
@@ -107,6 +111,7 @@ function label(row: Row) {
       <label v-if="!row && options">
         Blockplan
         <select name="blockPlanId" required>
+          <option value="" disabled selected>Bitte auswählen</option>
           <option
             v-for="plan in options.blockPlans"
             :key="plan.id"
@@ -119,6 +124,7 @@ function label(row: Row) {
       <label v-if="!row && options">
         Stundenplan
         <select name="timetableId" required>
+          <option value="" disabled selected>Bitte auswählen</option>
           <option
             v-for="timetable in options.timetables"
             :key="timetable.id"

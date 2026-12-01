@@ -28,7 +28,8 @@ function nextPage() {
 
 async function handleSubmit() {
   passwordVisible.value = false
-  if (!(await auth.login(username.value, password.value))) {
+  // Benutzernamen speichert das Backend ohne Leerzeichen am Rand
+  if (!(await auth.login(username.value.trim(), password.value))) {
     password.value = ''
     return
   }

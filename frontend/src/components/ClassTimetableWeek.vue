@@ -1,32 +1,36 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { useAuthStore } from '@/stores/auth'
 import Button from 'primevue/button'
-import { loadClasses, todayInBerlin, type SchoolClass } from '@/api/attendance'
+
+import { loadClasses, type SchoolClass } from '@/api/attendance'
+import { errorText } from '@/api/client'
 import {
   allCancelled,
   cancelLessons,
-  formatTime,
   loadClassSchedule,
   loadClassWeek,
   restoreLessons,
-  type ManualAbsenceHint,
-  type ScheduledLesson,
   type ClassSchedule,
-  type ClassWeekDay
+  type ClassWeekDay,
+  type ManualAbsenceHint,
+  type ScheduledLesson
 } from '@/api/planning'
+import { personLabel } from '@/api/students'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import PageError from '@/components/PageError.vue'
+import TimetableGrid from '@/components/TimetableGrid.vue'
+import { confirmAction } from '@/confirm'
 import {
   formatCalendarWeek,
   formatDate,
+  formatTime,
   toCalendarDate,
-  toIsoDate
+  toIsoDate,
+  todayInBerlin
 } from '@/dateTime'
-import { confirmAction } from '@/confirm'
 import { showNotice } from '@/notice'
-import GermanDateInput from './GermanDateInput.vue'
-import TimetableGrid from './TimetableGrid.vue'
+import { useAuthStore } from '@/stores/auth'
 
 withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const route = useRoute()
@@ -130,6 +134,8 @@ const changing = ref(false)
 const cancelError = ref('')
 // Händische Fehlminuten an Tagen mit neuem Ausfall: bitte prüfen
 const manualHints = ref<ManualAbsenceHint[]>([])
+// Die nächste Wochenabfrage folgt auf einen gespeicherten Ausfall
+let reloadAfterSave = false
 const weekCancelled = computed(() =>
   allCancelled(days.value.flatMap((day) => day.lessons))
 )
@@ -151,11 +157,12 @@ async function changeCancellation(
   try {
     await work()
     showNotice(success)
+    reloadAfterSave = true
   } catch (failure) {
-    cancelError.value =
-      failure instanceof TypeError
-        ? 'Der Ausfall konnte nicht gespeichert werden. Prüfe die Verbindung.'
-        : (failure as Error).message
+    cancelError.value = errorText(
+      failure,
+      'Der Ausfall konnte nicht gespeichert werden. Prüfe die Verbindung.'
+    )
   } finally {
     changing.value = false
     // Auch nach einem Teilfehler zeigen Stundenplan und offene
@@ -269,6 +276,8 @@ watch([classId, scheduleRevision], async ([id], _previous, onCleanup) => {
   }
 })
 watch([classId, date, revision], async ([id, day], previous, onCleanup) => {
+  const afterSave = reloadAfterSave
+  reloadAfterSave = false
   weekError.value = ''
   const staleDays =
     id !== previous?.[0] || !days.value.some((entry) => entry.date === day)
@@ -285,7 +294,7 @@ watch([classId, date, revision], async ([id, day], previous, onCleanup) => {
     if (!request.signal.aborted) days.value = response
   } catch {
     if (!request.signal.aborted)
-      weekError.value = 'Die Unterrichtszeiten konnten nicht geladen werden.'
+      weekError.value = `${afterSave ? 'Gespeichert. ' : ''}Die Unterrichtszeiten konnten nicht geladen werden.`
   } finally {
     if (!request.signal.aborted) loadingWeek.value = false
   }
@@ -433,7 +442,7 @@ onUnmounted(() => {
                 query: { woche: hint.date }
               }"
             >
-              {{ hint.lastName }}, {{ hint.firstName }}
+              {{ personLabel(hint) }}
             </RouterLink>
             · {{ formatDate(hint.date) }} · {{ hint.minutes }} Min.
           </li>
@@ -525,10 +534,10 @@ onUnmounted(() => {
   justify-items: start;
   gap: 6px;
   padding: 12px 14px;
-  border: 1px solid #f1d9a8;
+  border: 1px solid var(--warning-line);
   border-radius: 10px;
-  background: #fff5e7;
-  color: #6b3a00;
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: 0.9rem;
   line-height: 1.4;
 }

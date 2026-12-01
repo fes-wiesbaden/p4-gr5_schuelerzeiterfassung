@@ -1,12 +1,10 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import PrimeVue from 'primevue/config'
-import { afterEach, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 
 import { stubApi } from '../../test/stubApi'
 import ExcusalDraft from './ExcusalDraft.vue'
-
-enableAutoUnmount(afterEach)
 
 it('erklärt den fehlenden Attest-Haken und führt unveränderte Tage in der Vorschau auf', async () => {
   const fetchMock = stubApi({

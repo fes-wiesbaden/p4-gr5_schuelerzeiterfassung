@@ -1,13 +1,11 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import PrimeVue from 'primevue/config'
-import { afterEach, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 
 import type { CommandHint } from '@/api/assistantCommands'
 import { stubApi } from '../../test/stubApi'
 import AssistantCommandDraft from './AssistantCommandDraft.vue'
-
-enableAutoUnmount(afterEach)
 
 const studentRoutes = {
   '/api/classes': [{ id: 2, classCode: 'FI26A' }],
