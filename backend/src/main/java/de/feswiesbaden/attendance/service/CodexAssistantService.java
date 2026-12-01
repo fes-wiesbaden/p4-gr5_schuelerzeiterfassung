@@ -85,8 +85,9 @@ public class CodexAssistantService {
         Die Klassenliste öffnet die Schüler einer Klasse. Im Wochenstundenplan wählen Lehrkräfte
         Klasse und Woche; ein Klick auf eine Stunde trägt Unterrichtsausfall für diesen Tag ein.
         Die Verwaltung bearbeitet Stunden- und Blockpläne, Räume, Lehrkräfte und RFID-Zuordnungen.
-        Lehrkräfte sehen die Kartenzuordnungen ihrer Klassen auf der Seite Schüler unter
-        „RFID-Karten deiner Klassen anzeigen“; zuweisen und entfernen darf nur die Verwaltung.
+        Die Kartenzuordnungen stehen auf der Seite Schüler unter „RFID-Karten anzeigen“:
+        Lehrkräfte sehen ihre Klassen, die Verwaltung alle. Zuweisen, ändern und entfernen darf
+        nur die Verwaltung, im Profil des Schülers.
         Ganze Fehltage und die auf 45 Minuten abgerundeten Unterrichtsstunden werden getrennt
         ausgewiesen. Nach einem Kartenscan ist eine Korrektur auf Abwesend gesperrt.
         Für Fragen nach echten Werten, die der Nutzer sehen darf, verwende kind=command mit

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 
-import { changeData, errorText } from '@/api/client'
+import { changeData, errorText, loadData } from '@/api/client'
 import PageError from '@/components/PageError.vue'
 import { confirmAction } from '@/confirm'
 import { showNotice } from '@/notice'
@@ -12,6 +12,28 @@ const props = defineProps<{ studentId: number }>()
 const uid = ref('')
 const saving = ref(false)
 const error = ref('')
+// Zugeordnete Kartenkennung; null heißt keine Karte, undefined noch nicht geladen
+const currentUid = ref<string | null>()
+
+// Die Übersicht aller Zuordnungen liefert auch die Karte dieses Schülers
+async function loadCard() {
+  try {
+    const assignments = await loadData<
+      { studentId: number; rfidUid: string }[]
+    >('/api/students/rfid-uids')
+    currentUid.value =
+      assignments.find((entry) => entry.studentId === props.studentId)
+        ?.rfidUid ?? null
+  } catch (failure) {
+    currentUid.value = undefined
+    error.value = errorText(
+      failure,
+      'Die zugeordnete Karte konnte nicht geladen werden. Prüfe die Verbindung.'
+    )
+  }
+}
+
+onMounted(loadCard)
 
 async function updateCard(remove: boolean) {
   if (saving.value) return
@@ -36,12 +58,8 @@ async function updateCard(remove: boolean) {
       remove ? undefined : { uid: uid.value }
     )
     uid.value = ''
-    // Ob vorher eine Karte zugeordnet war, meldet das Backend nicht
-    showNotice(
-      remove
-        ? 'Dem Schüler ist jetzt keine Karte mehr zugeordnet.'
-        : 'Karte gespeichert.'
-    )
+    showNotice(remove ? 'Karte entfernt.' : 'Karte gespeichert.')
+    await loadCard()
   } catch (failure) {
     error.value = errorText(
       failure,
@@ -56,16 +74,24 @@ async function updateCard(remove: boolean) {
 <template>
   <section>
     <h2>RFID-Karte</h2>
+    <p v-if="currentUid" class="card-current">
+      Zugeordnete Karte: <code>{{ currentUid }}</code>
+    </p>
+    <p v-else-if="currentUid === null" class="card-current">
+      Noch keine Karte zugeordnet.
+    </p>
     <form
       class="card-form"
       autocomplete="off"
       @submit.prevent="updateCard(false)"
     >
-      <label for="card-uid">Neue Kartenkennung</label>
+      <label for="card-uid">
+        {{ currentUid ? 'Neue Kartenkennung' : 'Kartenkennung' }}
+      </label>
       <InputText
         id="card-uid"
         v-model="uid"
-        type="password"
+        type="text"
         autocomplete="off"
         spellcheck="false"
         aria-describedby="card-format"
@@ -79,10 +105,11 @@ async function updateCard(remove: boolean) {
       <div class="card-actions">
         <Button
           type="submit"
-          label="Karte speichern"
+          :label="currentUid ? 'Karte ändern' : 'Karte zuordnen'"
           :disabled="saving || !uid"
         />
         <Button
+          v-if="currentUid"
           type="button"
           label="Karte entfernen"
           severity="secondary"
@@ -100,6 +127,10 @@ async function updateCard(remove: boolean) {
   display: grid;
   gap: 0.5rem;
   max-width: 26rem;
+}
+
+.card-current {
+  margin: 0 0 0.75rem;
 }
 
 .card-actions {

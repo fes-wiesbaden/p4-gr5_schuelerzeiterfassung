@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -233,17 +234,26 @@ class MasterDataIntegrationTest extends IntegrationTestBase {
         .doesNotContain("04A3B2C1");
   }
 
-  /** Prüft, dass Lehrkräfte nur Kartenzuordnungen ihrer zugänglichen Klassen lesen */
+  /**
+   * Prüft, dass Lehrkräfte nur Kartenzuordnungen ihrer zugänglichen Klassen lesen und die
+   * Verwaltung die aller Klassen
+   */
   @Test
   @ExtendWith(RfidLoggingExtension.class)
-  void teacherReadsRfidAssignmentsOnlyForAccessibleClasses(CapturedOutput output) throws Exception {
+  void readsRfidAssignmentsOnlyForAccessibleClasses(CapturedOutput output) throws Exception {
     String endpoint = "/api/students/rfid-uids";
     var teacher = staffSession("test.teacher.a");
     jdbc.update("UPDATE student SET rfid_uid = NULL WHERE id = 8");
 
     mvc.perform(get(endpoint)).andExpect(status().isUnauthorized());
+    Integer allCards =
+        jdbc.queryForObject(
+            "SELECT COUNT(*) FROM student WHERE rfid_uid IS NOT NULL", Integer.class);
     mvc.perform(get(endpoint).session(staffSession("test.admin")))
-        .andExpect(status().isForbidden());
+        .andExpect(status().isOk())
+        .andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.length()").value(allCards))
+        .andExpect(jsonPath("$[*].classCode", hasItems("26TEST-A", "26TEST-B")));
     mvc.perform(get("/api/students/7").session(teacher)).andExpect(status().isNotFound());
     mvc.perform(get("/api/students/1").session(teacher))
         .andExpect(jsonPath("$.rfidUid").doesNotExist());

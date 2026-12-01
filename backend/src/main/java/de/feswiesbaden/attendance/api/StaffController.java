@@ -157,10 +157,10 @@ public class StaffController {
     students.delete(studentId);
   }
 
-  /** Liefert Lehrkräften Kartenzuordnungen ohne Zwischenspeicherung im Browser */
+  /** Liefert die sichtbaren Kartenzuordnungen ohne Zwischenspeicherung im Browser */
   @GetMapping("/students/rfid-uids")
   public ResponseEntity<List<RfidAssignment>> listRfidAssignments() {
-    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rfidUids.listForTeacher());
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(rfidUids.list());
   }
 
   /** Weist dem Schüler eine neue Karte zu oder ersetzt die bisherige Karte */

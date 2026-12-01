@@ -100,7 +100,6 @@ class StaffApiErrors {
               "TIMETABLE_SLOT_NOT_FOUND" ->
           error(HttpStatus.NOT_FOUND, "NOT_FOUND");
       case "ADMINISTRATOR_REQUIRED",
-              "TEACHER_REQUIRED",
               "CLASS_MANAGEMENT_DENIED",
               "CLASS_TEACHER_ASSIGNMENT_DENIED",
               "STAFF_REQUIRED" ->
