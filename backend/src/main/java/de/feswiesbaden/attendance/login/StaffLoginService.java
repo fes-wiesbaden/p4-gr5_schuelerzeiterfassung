@@ -2,9 +2,10 @@ package de.feswiesbaden.attendance.login;
 
 import de.feswiesbaden.attendance.entities.Staff;
 import de.feswiesbaden.attendance.enums.Role;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.security.core.Authentication;
-import org.springframework.security.core.userdetails.User;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -19,17 +20,21 @@ public class StaffLoginService implements UserDetailsService {
     this.staff = staff;
   }
 
-  /** Lädt Passwort-Hash und Rolle für die Prüfung durch Spring Security */
+  /**
+   * Lädt Passwort-Hash und Rolle für die Prüfung durch Spring Security. Fehlende Konten melden
+   * denselben neutralen Fehler wie ein falsches Passwort
+   */
   @Override
   public UserDetails loadUserByUsername(String username) {
-    Staff account = find(username);
-    var user =
-        User.withUsername(account.getUsername())
-            .password(account.getPasswordHash())
-            .roles(account.getRole().name())
-            .build();
+    Staff account =
+        staff
+            .findByUsername(username)
+            .orElseThrow(() -> new UsernameNotFoundException("LOGIN_FAILED"));
     return new StaffPrincipal(
-        account.getId(), user.getUsername(), user.getPassword(), user.getAuthorities());
+        account.getId(),
+        account.getUsername(),
+        account.getPasswordHash(),
+        List.of(new SimpleGrantedAuthority("ROLE_" + account.getRole().name())));
   }
 
   /** Prüft, ob das an eine Sitzung gebundene Konto noch existiert */
@@ -50,12 +55,6 @@ public class StaffLoginService implements UserDetailsService {
         principal.draftSession());
   }
 
-  /** Sucht das Konto zum Nutzernamen und meldet fehlende Konten mit einem neutralen Fehler */
-  private Staff find(String username) {
-    return staff
-        .findByUsername(username)
-        .orElseThrow(() -> new UsernameNotFoundException("LOGIN_FAILED"));
-  }
-
+  /** Name, Frontend-Rolle und Kennung der Anmeldung für Entwürfe im Browser */
   public record AuthUser(String name, String role, UUID draftSession) {}
 }

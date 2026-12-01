@@ -5,6 +5,7 @@ import de.feswiesbaden.attendance.login.JsonLoginFilter;
 import de.feswiesbaden.attendance.login.SpaCsrfTokenRequestHandler;
 import de.feswiesbaden.attendance.login.StaffLoginService;
 import de.feswiesbaden.attendance.login.StaffSessionFilter;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -155,94 +156,27 @@ public class SecurityConfig {
     expired.setLogoutHandlers(
         List.of(new SecurityContextLogoutHandler(), new CsrfLogoutHandler(csrf), clearCookie));
 
+    // Rollen und Klassenrechte prüfen die Services. Hier gilt nur: Login und Statusabfrage sind
+    // öffentlich, die übrige API verlangt eine Anmeldung und alles andere bleibt gesperrt
     return http.authorizeHttpRequests(
             authorization ->
                 authorization
+                    // Springs Fehlerseite behält so den echten Status, etwa 415 oder 500,
+                    // statt ihn für angemeldete Nutzer in ein irreführendes 403 umzuwandeln
+                    .dispatcherTypeMatchers(DispatcherType.ERROR)
+                    .permitAll()
                     .requestMatchers(HttpMethod.GET, "/actuator/health")
                     .permitAll()
                     .requestMatchers(HttpMethod.POST, "/api/login")
                     .permitAll()
-                    .requestMatchers(
-                        HttpMethod.GET,
-                        "/api/assistant",
-                        "/api/me",
-                        "/api/class-options",
-                        "/api/staff-id",
-                        "/api/rooms",
-                        "/api/teachers",
-                        "/api/classes",
-                        "/api/classes/{classId}/students",
-                        "/api/classes/{classId}/attendance",
-                        "/api/students",
-                        "/api/attendance/current-class",
-                        "/api/students/rfid-uids",
-                        "/api/students/{studentId}/attendance/week",
-                        "/api/students/{studentId}/attendance/calendar",
-                        "/api/students/{studentId}",
-                        "/api/logs/raw-scans",
-                        "/api/logs/audits")
-                    .authenticated()
-                    .requestMatchers(
-                        HttpMethod.POST,
-                        "/api/assistant/messages",
-                        "/api/assistant/timetable-drafts",
-                        "/api/assistant/excusals/preview",
-                        "/api/assistant/excusals/{id}/confirm",
-                        "/api/teachers",
-                        "/api/rooms",
-                        "/api/classes",
-                        "/api/classes/{classId}/students",
-                        "/api/classes/{classId}/account-resets",
-                        "/api/attendance/export",
-                        "/api/students/{studentId}/attendance/{date}/status-corrections",
-                        "/api/students/{studentId}/attendance/{date}/open-absence-excuses",
-                        "/api/students/{studentId}/attendance/{date}/manual-absence-minutes",
-                        "/api/students/{studentId}/attendance/{date}/status-periods",
-                        "/api/students/{studentId}/attendance/{date}/school-day-excuses")
-                    .authenticated()
-                    .requestMatchers(
-                        HttpMethod.GET,
-                        "/api/planning",
-                        "/api/planning/classes/{classId}/week",
-                        "/api/planning/classes/{classId}/schedule")
-                    .authenticated()
-                    .requestMatchers(
-                        HttpMethod.POST,
-                        "/api/planning/timetables",
-                        "/api/planning/timetables/import",
-                        "/api/planning/timetables/{timetableId}/slots",
-                        "/api/planning/block-plans",
-                        "/api/planning/block-plans/{blockPlanId}/blocks",
-                        "/api/planning/classes/{classId}/blocks",
-                        "/api/planning/classes/{classId}/lesson-cancellations",
-                        "/api/planning/classes/{classId}/block-plan-change")
-                    .authenticated()
-                    .requestMatchers(
-                        HttpMethod.PUT,
-                        "/api/planning/timetables/{timetableId}/slots/{slotId}",
-                        "/api/classes/{id}",
-                        "/api/rooms/{id}",
-                        "/api/teachers/{id}",
-                        "/api/students/{studentId}",
-                        "/api/students/{studentId}/rfid-uid")
-                    .authenticated()
-                    .requestMatchers(
-                        HttpMethod.DELETE,
-                        "/api/planning/timetables/{timetableId}/slots/{slotId}",
-                        "/api/planning/classes/{classId}/lesson-cancellations",
-                        "/api/classes/{id}",
-                        "/api/rooms/{id}",
-                        "/api/teachers/{id}",
-                        "/api/students/{studentId}",
-                        "/api/students/{studentId}/rfid-uid",
-                        "/api/students/{studentId}/attendance/{date}/manual-absence-minutes")
+                    .requestMatchers("/api/**")
                     .authenticated()
                     .anyRequest()
                     .denyAll())
         .securityContext(security -> security.securityContextRepository(context))
         .sessionManagement(
             session -> session.sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
-        .requestCache(cache -> cache.disable())
+        .requestCache(AbstractHttpConfigurer::disable)
         .csrf(config -> config.csrfTokenRepository(csrf).csrfTokenRequestHandler(csrfHandler))
         .exceptionHandling(
             errors ->

@@ -1,10 +1,13 @@
 package de.feswiesbaden.attendance.repository;
 
 import java.util.List;
-import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
+/**
+ * Liest und speichert Räume und Lehrkräfte. Ändernde Methoden liefern die Zahl betroffener Zeilen,
+ * damit der Service fehlende Datensätze melden kann
+ */
 @Repository
 public class MasterDataRepository {
   private final JdbcTemplate jdbc;
@@ -13,60 +16,80 @@ public class MasterDataRepository {
     this.jdbc = jdbc;
   }
 
-  public List<Map<String, Object>> teachers() {
-    return jdbc.queryForList(
-        "SELECT id,first_name AS firstName,last_name AS lastName,username FROM staff "
-            + "WHERE role='LEHRKRAFT' ORDER BY last_name,first_name,id");
+  /** Liefert alle Lehrkräfte nach Nachname und Vorname sortiert */
+  public List<TeacherEntry> findTeachers() {
+    return jdbc.query(
+        "SELECT id, first_name, last_name, username FROM staff WHERE role = 'LEHRKRAFT'"
+            + " ORDER BY last_name, first_name, id",
+        (row, index) ->
+            new TeacherEntry(
+                row.getLong("id"),
+                row.getString("first_name"),
+                row.getString("last_name"),
+                row.getString("username")));
   }
 
-  public List<Map<String, Object>> rooms() {
-    return jdbc.queryForList(
+  /** Liefert alle Räume nach Raumnummer sortiert, jeweils mit dem zugeordneten Terminal */
+  public List<RoomEntry> findRooms() {
+    return jdbc.query(
         """
-        SELECT r.id, r.room_number AS roomNumber, t.terminal_id AS terminalId
+        SELECT r.id, r.room_number, t.terminal_id
         FROM room r LEFT JOIN terminal t ON t.room_id = r.id
         ORDER BY r.room_number
-        """);
+        """,
+        (row, index) ->
+            new RoomEntry(
+                row.getLong("id"),
+                row.getString("room_number"),
+                row.getObject("terminal_id", Integer.class)));
   }
 
-  public void saveRoom(Long id, String number) {
-    if (id == null) {
-      jdbc.update("INSERT INTO room(room_number) VALUES (?)", number.strip());
-    } else {
-      requireRow(jdbc.update("UPDATE room SET room_number=? WHERE id=?", number.strip(), id));
-    }
+  /** Legt einen Raum an */
+  public void insertRoom(String roomNumber) {
+    jdbc.update("INSERT INTO room (room_number) VALUES (?)", roomNumber);
   }
 
-  public void saveTeacher(Long id, String first, String last, String username, String password) {
-    if (id == null) {
-      jdbc.update(
-          "INSERT INTO staff(first_name,last_name,username,password_hash,role) VALUES (?,?,?,?,'LEHRKRAFT')",
-          first.strip(),
-          last.strip(),
-          username.strip(),
-          password);
-    } else {
-      requireRow(
-          jdbc.update(
-              "UPDATE staff SET first_name=?,last_name=?,password_hash=COALESCE(?,password_hash)"
-                  + " WHERE id=? AND role='LEHRKRAFT'",
-              first.strip(),
-              last.strip(),
-              password,
-              id));
-    }
+  /** Ändert die Raumnummer */
+  public int updateRoom(Long id, String roomNumber) {
+    return jdbc.update("UPDATE room SET room_number = ? WHERE id = ?", roomNumber, id);
   }
 
-  public void deleteRoom(Long id) {
-    requireRow(jdbc.update("DELETE FROM room WHERE id=?", id));
+  /** Löscht den Raum, sofern keine Datenbankverweise die Löschung verhindern */
+  public int deleteRoom(Long id) {
+    return jdbc.update("DELETE FROM room WHERE id = ?", id);
   }
 
-  public void deleteTeacher(Long id) {
-    requireRow(jdbc.update("DELETE FROM staff WHERE id=? AND role='LEHRKRAFT'", id));
+  /** Legt eine Lehrkraft mit dem bereits verschlüsselten Passwort an */
+  public void insertTeacher(
+      String firstName, String lastName, String username, String passwordHash) {
+    jdbc.update(
+        "INSERT INTO staff (first_name, last_name, username, password_hash, role)"
+            + " VALUES (?, ?, ?, ?, 'LEHRKRAFT')",
+        firstName,
+        lastName,
+        username,
+        passwordHash);
   }
 
-  private void requireRow(int count) {
-    if (count == 0) {
-      throw new IllegalArgumentException("MASTER_DATA_NOT_FOUND");
-    }
+  /** Ändert die Namen der Lehrkraft und ohne neuen Passwort-Hash nicht das Passwort */
+  public int updateTeacher(Long id, String firstName, String lastName, String passwordHash) {
+    return jdbc.update(
+        "UPDATE staff SET first_name = ?, last_name = ?, password_hash = COALESCE(?, password_hash)"
+            + " WHERE id = ? AND role = 'LEHRKRAFT'",
+        firstName,
+        lastName,
+        passwordHash,
+        id);
   }
+
+  /** Löscht die Lehrkraft, sofern keine Datenbankverweise die Löschung verhindern */
+  public int deleteTeacher(Long id) {
+    return jdbc.update("DELETE FROM staff WHERE id = ? AND role = 'LEHRKRAFT'", id);
+  }
+
+  /** Enthält die sichtbaren Kontodaten einer Lehrkraft ohne Passwort */
+  public record TeacherEntry(Long id, String firstName, String lastName, String username) {}
+
+  /** Enthält Raumnummer und, falls vorhanden, die Nummer des Terminals im Raum */
+  public record RoomEntry(Long id, String roomNumber, Integer terminalId) {}
 }

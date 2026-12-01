@@ -31,14 +31,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Prüft die Vorauswahl der Klasse für die aktuelle Anwesenheitsansicht nach Stundenplan (Issue
- * #43). Tagesstatus, Korrekturen und deren Protokoll prüft AttendanceAccountingIntegrationTest
+ * Prüft die Ansichten nach Stundenplan: Vorauswahl der laufenden Klasse für die Live-Anwesenheit,
+ * Wochenansicht mit der am Datum gültigen Slotfassung und Schuljahr mit den zugeordneten Blöcken.
+ * Tagesstatus, Korrekturen und deren Protokoll prüft AttendanceAccountingIntegrationTest
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
 @Sql("/fixtures/attendance.sql")
-class Issue43IntegrationTest {
+class TimetableViewIntegrationTest {
   private static final String CURRENT_CLASS = "/api/attendance/current-class";
 
   @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
@@ -106,6 +107,7 @@ class Issue43IntegrationTest {
     mvc.perform(get(CURRENT_CLASS)).andExpect(status().isUnauthorized());
   }
 
+  /** Die Wochenansicht zeigt nur zugängliche Klassen und je Datum die gültige Slotfassung */
   @Test
   void readsOnlyAccessibleWeeksAndSelectsTheSlotVersionForThatDate() throws Exception {
     jdbc.update(
@@ -137,6 +139,7 @@ class Issue43IntegrationTest {
         .andExpect(jsonPath("$[0].lessons[0].roomNumber").value("TEST-R02"));
   }
 
+  /** Das Schuljahr enthält nur die der Klasse zugeordneten Blöcke ihres Plans */
   @Test
   void readsTheSchoolYearAndOnlyTheAssignedBlocks() throws Exception {
     jdbc.update("UPDATE block_plan SET ends_on = '2027-07-31' WHERE id = 1");

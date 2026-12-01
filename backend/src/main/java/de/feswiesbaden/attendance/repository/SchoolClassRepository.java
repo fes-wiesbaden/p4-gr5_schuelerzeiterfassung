@@ -1,9 +1,10 @@
 package de.feswiesbaden.attendance.repository;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -96,6 +97,24 @@ public class SchoolClassRepository {
         .isEmpty();
   }
 
+  /** Prüft, ob der Klasse noch Schüler angehören */
+  public boolean hasStudents(Long classId) {
+    return !jdbc.queryForList(
+            "SELECT id FROM student WHERE school_class_id = ? LIMIT 1", Long.class, classId)
+        .isEmpty();
+  }
+
+  /** Liefert Blockpläne und Stundenpläne nach Namen sortiert als Auswahl für neue Klassen */
+  public ClassOptions options() {
+    return new ClassOptions(
+        jdbc.query("SELECT id, name FROM block_plan ORDER BY name", this::option),
+        jdbc.query("SELECT id, name FROM timetable ORDER BY name", this::option));
+  }
+
+  private Option option(ResultSet row, int index) throws SQLException {
+    return new Option(row.getLong("id"), row.getString("name"));
+  }
+
   /** Speichert eine Klasse mit Lehrkraft und Plänen und liefert ihre erzeugte ID */
   public Long insert(String classCode, Long classTeacherId, Long blockPlanId, Long timetableId) {
     var key = new GeneratedKeyHolder();
@@ -114,6 +133,27 @@ public class SchoolClassRepository {
         },
         key);
     return key.getKey().longValue();
+  }
+
+  /**
+   * Ändert Klassenkürzel und Klassenleitung und liefert die Zahl geänderter Zeilen. Ist der neue
+   * Mitarbeiter keine Lehrkraft, bleibt die Klasse unverändert
+   */
+  public int updateClass(Long classId, String classCode, Long classTeacherId) {
+    return jdbc.update(
+        "UPDATE school_class SET class_code = ?, class_teacher_id = ? WHERE id = ?"
+            + " AND EXISTS (SELECT id FROM staff WHERE id = ? AND role = 'LEHRKRAFT')",
+        classCode,
+        classTeacherId,
+        classId,
+        classTeacherId);
+  }
+
+  /** Löscht eine Klasse ohne Schüler samt Lehr- und Blockzuordnungen */
+  public void deleteEmptyClass(Long classId) {
+    jdbc.update("DELETE FROM teacher_class WHERE school_class_id = ?", classId);
+    jdbc.update("DELETE FROM class_block_assignment WHERE school_class_id = ?", classId);
+    jdbc.update("DELETE FROM school_class WHERE id = ?", classId);
   }
 
   /** Sperrt Klasse und aktuellen Blockplan und liefert deren Planungsdaten */
@@ -138,28 +178,6 @@ public class SchoolClassRepository {
             classId)
         .stream()
         .findFirst();
-  }
-
-  /** Lädt Beginn und Ende des Blockplans mit Lesesperre */
-  public Optional<PlanDates> lockPlanDates(Long planId) {
-    return jdbc
-        .query(
-            "SELECT starts_on, ends_on FROM block_plan WHERE id = ? FOR SHARE",
-            (row, index) ->
-                new PlanDates(row.getDate(1).toLocalDate(), row.getDate(2).toLocalDate()),
-            planId)
-        .stream()
-        .findFirst();
-  }
-
-  /** Prüft, ob der Blockplan Blöcke enthält, deren Enddatum am angegebenen Tag oder danach liegt */
-  public boolean hasUnfinishedBlocks(Long planId, LocalDate today) {
-    return !jdbc.queryForList(
-            "SELECT id FROM block_assignment WHERE block_plan_id = ? AND ends_on >= ? FOR UPDATE",
-            Long.class,
-            planId,
-            today)
-        .isEmpty();
   }
 
   /** Entfernt die bisherigen Blockzuordnungen und ersetzt den aktuellen Blockplan */
@@ -198,12 +216,13 @@ public class SchoolClassRepository {
         blockAssignmentId);
   }
 
+  /** Enthält Klassenkennung, Klassenlehrkraft und aktuelle Planverweise */
+  public record ClassData(
+      Long id, String classCode, Long classTeacherId, Long blockPlanId, Long timetableId) {}
+
   /** Enthält Klassen-, Blockplan- und Stundenplan-ID sowie Beginn und Ende des Blockplans */
   public record ClassPlan(
       Long classId, Long planId, Long timetableId, LocalDate startsOn, LocalDate endsOn) {}
-
-  /** Enthält Beginn und Ende eines Blockplans */
-  public record PlanDates(LocalDate startsOn, LocalDate endsOn) {}
 
   /** Enthält eine Klasse und einen ihr zugeordneten Blockzeitraum */
   public record ClassPeriod(Long classId, LocalDate startsOn, LocalDate endsOn) {
@@ -214,37 +233,9 @@ public class SchoolClassRepository {
     }
   }
 
-  /** Enthält Klassenkennung, Klassenlehrkraft und aktuelle Planverweise */
-  public record ClassData(
-      Long id, String classCode, Long classTeacherId, Long blockPlanId, Long timetableId) {}
+  /** Enthält die wählbaren Blockpläne und Stundenpläne für eine neue Klasse */
+  public record ClassOptions(List<Option> blockPlans, List<Option> timetables) {}
 
-  public int updateClass(Long id, String code, Long teacher) {
-    return jdbc.update(
-        "UPDATE school_class SET class_code=?,class_teacher_id=? WHERE id=? "
-            + "AND EXISTS (SELECT id FROM staff WHERE id=? AND role='LEHRKRAFT')",
-        code.strip(),
-        teacher,
-        id,
-        teacher);
-  }
-
-  public Map<String, Object> options() {
-    return Map.of(
-        "blockPlans",
-        jdbc.queryForList("SELECT id,name FROM block_plan ORDER BY name"),
-        "timetables",
-        jdbc.queryForList("SELECT id,name FROM timetable ORDER BY name"));
-  }
-
-  public boolean hasStudents(Long id) {
-    return jdbc.queryForObject(
-            "SELECT COUNT(*) FROM student WHERE school_class_id=?", Integer.class, id)
-        > 0;
-  }
-
-  public int deleteEmptyClass(Long id) {
-    jdbc.update("DELETE FROM teacher_class WHERE school_class_id=?", id);
-    jdbc.update("DELETE FROM class_block_assignment WHERE school_class_id=?", id);
-    return jdbc.update("DELETE FROM school_class WHERE id=?", id);
-  }
+  /** Enthält ID und Namen eines wählbaren Plans */
+  public record Option(Long id, String name) {}
 }

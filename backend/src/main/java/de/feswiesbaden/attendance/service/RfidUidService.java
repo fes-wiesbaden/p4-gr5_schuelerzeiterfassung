@@ -34,7 +34,7 @@ public class RfidUidService {
     if (actor.administrator()) {
       throw new AccessDeniedException("TEACHER_REQUIRED");
     }
-    return students.findRfidAssignments(actor.id(), false);
+    return students.findRfidAssignments(actor.id());
   }
 
   /**

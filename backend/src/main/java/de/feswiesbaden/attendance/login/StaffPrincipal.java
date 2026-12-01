@@ -5,6 +5,10 @@ import java.util.UUID;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.User;
 
+/**
+ * Angemeldeter Mitarbeiter in der Sitzung. Sitzungen gelten als gleich, wenn sie zum selben
+ * Mitarbeiterkonto gehören; so erkennt Spring Security eine zweite Anmeldung derselben Person
+ */
 public final class StaffPrincipal extends User {
   private final Long id;
 

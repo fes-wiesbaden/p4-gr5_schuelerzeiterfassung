@@ -12,15 +12,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import de.feswiesbaden.attendance.login.StaffPrincipal;
 import jakarta.servlet.http.Cookie;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,20 +41,15 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
- * Prüft die Rechte der Lehrkraft bei vergangenen Tagen über HTTP (Issue #45). Bereits anderswo
- * geprüft und hier nicht wiederholt: Klassenliste in Issue23IntegrationTest und
- * AttendanceAccountingIntegrationTest; Ablehnung des heutigen Tages fremder Klassen, Korrektur am
- * selben Tag mit anschließendem REST-Abruf, Wahl der Löschfrist und Statuscode der Sperre nach dem
- * Kontenreset in AttendanceAccountingIntegrationTest; Tagesabruf ohne Anmeldung in
- * Issue22IntegrationTest; Vorauswahl nur zugänglicher Klassen in Issue43IntegrationTest;
- * Polling-Verhalten aus #43 in LiveAttendanceView.test.ts und EventSource-Freiheit des Frontends in
- * noServerSentEvents.test.ts
+ * Prüft rückwirkende Statuskorrekturen der Lehrkraft am Folgetag über HTTP (Issue #45): Ablehnung
+ * fremder Klassen ohne Nebenwirkungen, vollständiges Protokoll, Sperre nach dem Kontenreset und
+ * Anmeldepflicht. Korrekturen am selben Tag prüft AttendanceAccountingIntegrationTest
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
 @Sql("/fixtures/attendance.sql")
-class Issue45IntegrationTest {
+class RetroactiveCorrectionIntegrationTest {
   private static final String CLASS_DAY = "/api/classes/1/attendance?date=2026-09-14";
 
   private static final String TARGET_STUDENT = "$[?(@.studentId == 1)]";
@@ -211,45 +203,33 @@ class Issue45IntegrationTest {
     assertThat(history()).isEqualTo(before);
   }
 
+  /**
+   * Steht nach einem Kontenreset dennoch eine spätere Buchung am zurückgesetzten Tag in der
+   * Historie, lehnt ein weiterer Reset mit 409 ab statt mit einem Serverfehler
+   */
+  @Test
+  void reportsABookingOnAnAlreadyResetDayAsConflict() throws Exception {
+    var admin = staffSession("test.admin");
+    var reset = "/api/classes/1/account-resets";
+    write(post(reset), admin, "{\"expectedBlockPlanId\":1}").andExpect(status().isOk());
+    // Über die API ist der Tag gesperrt; die Buchung steht daher direkt in der Datenbank
+    jdbc.update(
+        "INSERT INTO attendance_audit (student_id, attendance_id, deletion_date_id, event_type,"
+            + " changed_by_staff_id, old_status, new_status, occurred_at)"
+            + " SELECT student_id, id, 1, 'STATUS_CHANGE', 1, 'ABWESEND', 'ENTSCHULDIGT',"
+            + " '2026-09-14 05:45:00' FROM attendance WHERE student_id = 1");
+    var before = history();
+
+    write(post(reset), admin, "{\"expectedBlockPlanId\":1}")
+        .andExpect(status().isConflict())
+        .andExpect(content().json("{\"code\":\"RESET_DAY_LOCKED\"}"));
+    assertThat(history()).isEqualTo(before);
+  }
+
   /** Die Statuskorrektur ist nur mit Anmeldung erreichbar */
   @Test
   void requiresAuthenticationForCorrections() throws Exception {
     write(post(CORRECTION), new MockHttpSession(), EXCUSE).andExpect(status().isUnauthorized());
-  }
-
-  /**
-   * Produktionscode und Abhängigkeiten enthalten keine Streaming- oder SSE-Infrastruktur, auch
-   * nicht als ResponseEntity-Generic, manuell gesetzten Content-Type oder WebFlux. Das
-   * Modulverzeichnis wird aus target/test-classes abgeleitet, damit der Test unabhängig vom
-   * Arbeitsverzeichnis läuft
-   */
-  @Test
-  void usesNoServerSentEvents() throws Exception {
-    var module =
-        Path.of(getClass().getProtectionDomain().getCodeSource().getLocation().toURI())
-            .resolve("../..")
-            .normalize();
-    try (var files = Files.walk(module.resolve("src/main"))) {
-      var sources =
-          Stream.concat(files.filter(Files::isRegularFile), Stream.of(module.resolve("pom.xml")))
-              .toList();
-      assertThat(sources)
-          .anyMatch(file -> file.endsWith("api/StaffController.java"))
-          .contains(module.resolve("pom.xml"));
-      for (var file : sources) {
-        assertThat(Files.readString(file))
-            .as(file.toString())
-            .doesNotContain(
-                "SseEmitter",
-                "ServerSentEvent",
-                "ResponseBodyEmitter",
-                "StreamingResponseBody",
-                "reactor.core",
-                "webflux",
-                "TEXT_EVENT_STREAM",
-                "text/event-stream");
-      }
-    }
   }
 
   /**

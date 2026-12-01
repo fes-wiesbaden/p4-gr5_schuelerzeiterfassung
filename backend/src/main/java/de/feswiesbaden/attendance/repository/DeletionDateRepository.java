@@ -18,6 +18,7 @@ public class DeletionDateRepository {
     this.entityManager = entityManager;
   }
 
+  /** Liefert die ID des Löschdatums oder null, wenn es noch nicht angelegt ist */
   public Long findId(LocalDate deleteAfter) {
     return jdbc.query(
         "SELECT id FROM deletion_date WHERE delete_after = ?",

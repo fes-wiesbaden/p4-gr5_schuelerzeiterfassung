@@ -60,11 +60,8 @@ import org.testcontainers.utility.MountableFile;
 /** Prüft Terminalidentität und Scan-Zustellung über den produktiven Pfad (Issues #24 und #26) */
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {
-      "attendance.terminal.proxy-token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "attendance.retention.scheduling.enabled=false",
-      "attendance.accounting.scheduling.enabled=false"
-    })
+    properties =
+        "attendance.terminal.proxy-token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 @Testcontainers
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Sql("/fixtures/attendance.sql")
@@ -180,28 +177,10 @@ class TerminalScanIntegrationTest {
     jdbc.update("UPDATE student SET unexcused_minutes_account = 0 WHERE id = 1");
   }
 
-  /** Entfernt die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
+  /** Entfernt die Testdaten */
   @AfterEach
   void cleanup() {
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
+    TestData.clear(jdbc);
   }
 
   /** Prüft, dass nginx Anfragen ohne Clientzertifikat ablehnt */
@@ -402,38 +381,6 @@ class TerminalScanIntegrationTest {
     assertNoBooking();
   }
 
-  /** Lässt die Testuhr beim Einlesen des nächsten Scanauftrags vorrücken */
-  @TestComponent
-  @ControllerAdvice(assignableTypes = AttendanceAccountingController.class)
-  static class ScanBodyClock extends RequestBodyAdviceAdapter {
-    private final Clock clock;
-
-    private final AtomicReference<Instant> nextBodyRead = new AtomicReference<>();
-
-    ScanBodyClock(Clock clock) {
-      this.clock = clock;
-    }
-
-    @Override
-    public boolean supports(
-        MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
-      return true;
-    }
-
-    @Override
-    public HttpInputMessage beforeBodyRead(
-        HttpInputMessage input,
-        MethodParameter parameter,
-        Type type,
-        Class<? extends HttpMessageConverter<?>> converter) {
-      var nextTime = nextBodyRead.getAndSet(null);
-      if (nextTime != null) {
-        when(clock.instant()).thenReturn(nextTime);
-      }
-      return input;
-    }
-  }
-
   /** Prüft eine endgültige, gleichlautende Antwort für fachliche Ablehnungen */
   @Test
   void rejectsNewIdAtPresentAndKeepsOnlyTheRawScan() throws Exception {
@@ -570,5 +517,37 @@ class TerminalScanIntegrationTest {
     SSLContext tls = SSLContext.getInstance("TLS");
     tls.init(keys == null ? null : keys.getKeyManagers(), trust.getTrustManagers(), null);
     return HttpClient.newBuilder().sslContext(tls).connectTimeout(Duration.ofSeconds(10)).build();
+  }
+
+  /** Lässt die Testuhr beim Einlesen des nächsten Scanauftrags vorrücken */
+  @TestComponent
+  @ControllerAdvice(assignableTypes = AttendanceAccountingController.class)
+  static class ScanBodyClock extends RequestBodyAdviceAdapter {
+    private final Clock clock;
+
+    private final AtomicReference<Instant> nextBodyRead = new AtomicReference<>();
+
+    ScanBodyClock(Clock clock) {
+      this.clock = clock;
+    }
+
+    @Override
+    public boolean supports(
+        MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
+      return true;
+    }
+
+    @Override
+    public HttpInputMessage beforeBodyRead(
+        HttpInputMessage input,
+        MethodParameter parameter,
+        Type type,
+        Class<? extends HttpMessageConverter<?>> converter) {
+      var nextTime = nextBodyRead.getAndSet(null);
+      if (nextTime != null) {
+        when(clock.instant()).thenReturn(nextTime);
+      }
+      return input;
+    }
   }
 }
