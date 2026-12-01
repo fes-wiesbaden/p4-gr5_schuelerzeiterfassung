@@ -44,7 +44,7 @@ public class PlanningOverviewRepository {
         });
   }
 
-  /** Liefert das optionale Stundenraster eines Stundenplans. */
+  /** Liefert das optionale Stundenraster eines Stundenplans */
   public List<PeriodRow> findPeriods(Long timetableId) {
     return jdbc.query(
         """
@@ -133,10 +133,11 @@ public class PlanningOverviewRepository {
                 row.getObject("ends_on", LocalDate.class)));
   }
 
-  /** Liefert alle Zuordnungen von Klassen zu Blockzeiträumen */
+  /** Liefert alle Zuordnungen von Klassen zu Blockzeiträumen nach Klassen-ID sortiert */
   public List<ClassBlockRow> findClassBlocks() {
     return jdbc.query(
-        "SELECT school_class_id, block_assignment_id FROM class_block_assignment",
+        "SELECT school_class_id, block_assignment_id FROM class_block_assignment"
+            + " ORDER BY school_class_id",
         (row, index) ->
             new ClassBlockRow(row.getLong("school_class_id"), row.getLong("block_assignment_id")));
   }
@@ -158,9 +159,6 @@ public class PlanningOverviewRepository {
                 row.getObject("ends_on", LocalDate.class)));
   }
 
-  /** Enthält einen der Klasse zugeordneten Unterrichtsblock */
-  public record ClassPeriodRow(Long classId, LocalDate startsOn, LocalDate endsOn) {}
-
   /** Liefert alle Räume nach Raumnummer sortiert */
   public List<RoomRow> findRooms() {
     return jdbc.query(
@@ -171,7 +169,7 @@ public class PlanningOverviewRepository {
   /** Enthält ID und Namen eines Stundenplans */
   public record TimetableRow(Long id, String name) {}
 
-  /** Eine nummerierte Unterrichtsstunde im Zeitraster des Stundenplans. */
+  /** Enthält eine nummerierte Unterrichtsstunde im Zeitraster des Stundenplans */
   public record PeriodRow(int number, LocalTime startsAt, LocalTime endsAt) {}
 
   /** Enthält ID und Raumnummer eines Raums */
@@ -211,4 +209,7 @@ public class PlanningOverviewRepository {
 
   /** Enthält eine Zuordnung von Klasse zu Blockzeitraum */
   public record ClassBlockRow(Long classId, Long blockId) {}
+
+  /** Enthält einen der Klasse zugeordneten Unterrichtsblock */
+  public record ClassPeriodRow(Long classId, LocalDate startsOn, LocalDate endsOn) {}
 }

@@ -2,13 +2,12 @@ package de.feswiesbaden.attendance.service;
 
 import de.feswiesbaden.attendance.entities.BlockPlan;
 import de.feswiesbaden.attendance.repository.BlockPlanRepository;
-import de.feswiesbaden.attendance.repository.SchoolClassRepository;
 import java.time.LocalDate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Legt Blockpläne mit dem zugehörigen Löschdatum an */
+/** Legt Blockpläne mit dem zugehörigen Löschdatum und ihre Blöcke an */
 @Service
 public class BlockPlanService {
   private final BlockPlanRepository plans;
@@ -17,17 +16,13 @@ public class BlockPlanService {
 
   private final DeletionDateService deletionDates;
 
-  private final SchoolClassRepository classes;
-
   public BlockPlanService(
       BlockPlanRepository plans,
       StaffAuthorization authorization,
-      DeletionDateService deletionDates,
-      SchoolClassRepository classes) {
+      DeletionDateService deletionDates) {
     this.plans = plans;
     this.authorization = authorization;
     this.deletionDates = deletionDates;
-    this.classes = classes;
   }
 
   /**
@@ -56,16 +51,15 @@ public class BlockPlanService {
   }
 
   /**
-   * Fügt dem Blockplan einen Blockzeitraum hinzu, sofern der Plan existiert, der Zeitraum innerhalb
-   * des Plans liegt, Beginn vor oder am Ende liegt und sich der Zeitraum nicht mit einem bereits
-   * vorhandenen Block desselben Plans überlappt. Blöcke eines Blockplans dürfen sich nicht
-   * überlappen
+   * Fügt dem Blockplan einen Block hinzu. Der Plan muss existieren; der Block muss innerhalb des
+   * Plans liegen, darf nicht nach seinem Ende beginnen und sich nicht mit einem vorhandenen Block
+   * desselben Plans überschneiden
    */
   // SERIALIZABLE, damit parallele Planungsänderungen die Konfliktprüfung nicht umgehen
   @Transactional(isolation = Isolation.SERIALIZABLE)
   public Long addBlockAssignment(Long blockPlanId, LocalDate startsOn, LocalDate endsOn) {
     authorization.requireAdministrator();
-    var plan = blockPlanId == null ? null : classes.lockPlanDates(blockPlanId).orElse(null);
+    var plan = plans.lockPlanDates(blockPlanId).orElse(null);
     if (plan == null
         || startsOn == null
         || endsOn == null

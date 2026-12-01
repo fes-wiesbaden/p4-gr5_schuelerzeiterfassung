@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class TerminalIdentityService {
   private final TerminalRepository terminals;
 
-  /** Übernimmt das Repository für die Raumzuordnung */
   public TerminalIdentityService(TerminalRepository terminals) {
     this.terminals = terminals;
   }
@@ -21,7 +20,6 @@ public class TerminalIdentityService {
     if (terminalId <= 0 || !("CN=terminal-" + terminalId).equals(verifiedSubject)) {
       throw new AccessDeniedException("SCAN_REJECTED");
     }
-
     return terminals
         .findRoomId(terminalId)
         .orElseThrow(() -> new AccessDeniedException("SCAN_REJECTED"));

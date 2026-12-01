@@ -9,7 +9,6 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Stream;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
@@ -128,6 +127,7 @@ public class LogRepository {
   /** Liefert Rohscans zugänglicher Klassen und für Administratoren auch unzugeordnete Scans */
   public Page<RawScanEntry> findRawScans(LogQuery query, Long staffId, boolean administrator) {
     var like = like(query.search());
+    // Arrays.asList statt List.of, weil ein fehlender Suchbegriff als null gebunden wird
     var params =
         Arrays.<Object>asList(
             utc(query.from()), utc(query.to()), like, like, administrator, staffId, staffId);
@@ -189,12 +189,18 @@ public class LogRepository {
         });
   }
 
-  /** Bindet die Filterwerte und hängt bei Seitenabfragen LIMIT und OFFSET an */
+  /**
+   * Bindet die Filterwerte und bei Seitenabfragen danach LIMIT und OFFSET. Die Werte werden direkt
+   * gebunden, damit ein Suchbegriff wie eine Kartenkennung nicht im JDBC-Trace erscheint
+   */
   private static void setParams(PreparedStatement statement, List<Object> params, Object... paging)
       throws SQLException {
-    var values = Stream.concat(params.stream(), Arrays.stream(paging)).toList();
-    for (int i = 0; i < values.size(); i++) {
-      statement.setObject(i + 1, values.get(i));
+    int index = 1;
+    for (Object value : params) {
+      statement.setObject(index++, value);
+    }
+    for (Object value : paging) {
+      statement.setObject(index++, value);
     }
   }
 

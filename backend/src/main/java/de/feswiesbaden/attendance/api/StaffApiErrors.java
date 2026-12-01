@@ -110,6 +110,7 @@ class StaffApiErrors {
               "CLASS_PLAN_CHANGED",
               "CLASS_HAS_REMAINING_SLOTS",
               "CLASS_NOT_FULLY_ACCOUNTED",
+              "RESET_DAY_LOCKED",
               "OVERLAPPING_TIMETABLE_SLOT",
               "OVERLAPPING_BLOCK_ASSIGNMENT",
               "BLOCK_ASSIGNMENT_BELONGS_TO_ANOTHER_PLAN",

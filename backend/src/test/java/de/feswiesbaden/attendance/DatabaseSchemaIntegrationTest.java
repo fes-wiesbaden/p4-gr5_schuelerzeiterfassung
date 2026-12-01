@@ -30,7 +30,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 @Transactional
 @Sql("/fixtures/attendance.sql")
-class MySqlIntegrationTest {
+class DatabaseSchemaIntegrationTest {
   @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
 
   @Autowired JdbcTemplate jdbc;

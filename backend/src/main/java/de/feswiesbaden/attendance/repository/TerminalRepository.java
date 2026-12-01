@@ -9,7 +9,6 @@ import org.springframework.stereotype.Repository;
 public class TerminalRepository {
   private final JdbcTemplate jdbc;
 
-  /** Bindet den Datenbankzugriff für die Raumabfrage ein */
   public TerminalRepository(JdbcTemplate jdbc) {
     this.jdbc = jdbc;
   }

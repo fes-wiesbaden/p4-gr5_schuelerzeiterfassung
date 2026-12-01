@@ -40,12 +40,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft Anmeldung, Sitzungen und CSRF-Schutz über HTTP-Anfragen */
-@SpringBootTest(
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = "attendance.retention.scheduling.enabled=false")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
-class Issue22IntegrationTest {
+class LoginSessionIntegrationTest {
   private static final String PASSWORD = " test-only-passwort ";
 
   @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
@@ -204,7 +202,8 @@ class Issue22IntegrationTest {
         .isEqualTo(403);
     assertThat(client.post("/api/students", "{}", "application/json", null).statusCode())
         .isEqualTo(403);
-    assertThat(client.get("/api/logout").statusCode()).isEqualTo(403);
+    // GET meldet nicht ab: Für diese Methode gibt es keinen Endpunkt
+    assertThat(client.get("/api/logout").statusCode()).isEqualTo(404);
     assertThat(client.get("/api/me").statusCode()).isEqualTo(200);
     assertThat(client.get("/api/students").statusCode()).isEqualTo(200);
     assertThat(client.post("/api/logout", "{}", "application/json", client.csrf()).statusCode())
@@ -318,6 +317,23 @@ class Issue22IntegrationTest {
     assertThat(client.get("/api/classes").statusCode()).isEqualTo(401);
     assertThat(client.get("/api/classes/1/attendance?date=2026-09-14").statusCode()).isEqualTo(401);
     assertThat(client.get("/api/students").statusCode()).isEqualTo(401);
+    assertThat(client.get("/actuator/health/liveness").statusCode()).isEqualTo(401);
+    var signedIn = authenticated();
+    assertThat(signedIn.get("/actuator/env").statusCode()).isEqualTo(403);
+    assertThat(signedIn.get("/index.html").statusCode()).isEqualTo(403);
+  }
+
+  /**
+   * Prüft, dass Spring-Fehlerseiten ihren Status behalten. Ohne Freigabe der Fehlerweiterleitung
+   * erhielte ein angemeldeter Nutzer statt 415 oder 500 ein irreführendes 403
+   */
+  @Test
+  void technicalErrorsKeepTheirStatusForSignedInUsers() throws Exception {
+    var client = authenticated();
+    var response = client.post("/api/classes", "kein JSON", "text/plain", client.csrf());
+    assertThat(response.statusCode()).isEqualTo(415);
+    assertThat(response.body()).doesNotContain("kein JSON", "trace");
+    assertThat(client.get("/api/me").statusCode()).isEqualTo(200);
   }
 
   /** Liefert die Sitzungsverwaltung des eingebetteten Testservers */

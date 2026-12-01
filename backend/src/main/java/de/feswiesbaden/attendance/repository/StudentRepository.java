@@ -19,7 +19,7 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class StudentRepository {
-  private static final String STUDENT_COLUMNS =
+  private static final String SELECT_STUDENTS =
       "SELECT id, first_name, last_name, birth_date, school_class_id,"
           + " unexcused_minutes_account, excused_minutes_account,"
           + " unexcused_days_account, excused_days_account,"
@@ -40,19 +40,19 @@ public class StudentRepository {
   /** Liefert die Schüler einer Klasse ohne Kartenkennungen nach Nachname und Vorname sortiert */
   public List<StudentView> findByClassId(Long classId) {
     return jdbc.query(
-        STUDENT_COLUMNS + " WHERE school_class_id = ? ORDER BY last_name, first_name, id",
-        this::data,
+        SELECT_STUDENTS + " WHERE school_class_id = ? ORDER BY last_name, first_name, id",
+        this::studentView,
         classId);
   }
 
   /** Liefert sämtliche Schüler der für den Mitarbeiter sichtbaren Klassen */
   public List<StudentView> findAccessible(Long staffId, boolean administrator) {
     return jdbc.query(
-        STUDENT_COLUMNS
+        SELECT_STUDENTS
             + " WHERE school_class_id IN (SELECT c.id FROM school_class c WHERE "
             + SchoolClassRepository.CLASS_ACCESS
             + ") ORDER BY last_name, first_name, id",
-        this::data,
+        this::studentView,
         administrator,
         staffId,
         staffId);
@@ -68,10 +68,10 @@ public class StudentRepository {
 
   /**
    * Liefert die Zuordnungen vorhandener Karten mit Schülername und Klassenkürzel. Enthalten sind
-   * nur Schüler der Klassen, die der Mitarbeiter als Klassenleitung oder über eine Lehrzuordnung
+   * nur Schüler der Klassen, die die Lehrkraft als Klassenleitung oder über eine Lehrzuordnung
    * sehen darf
    */
-  public List<RfidAssignment> findRfidAssignments(Long staffId, boolean administrator) {
+  public List<RfidAssignment> findRfidAssignments(Long teacherId) {
     return jdbc.query(
         "SELECT s.id, CONCAT(s.last_name, ', ', s.first_name) AS student_name,"
             + " c.class_code, s.rfid_uid"
@@ -85,9 +85,9 @@ public class StudentRepository {
                 row.getString("student_name"),
                 row.getString("class_code"),
                 row.getString("rfid_uid")),
-        administrator,
-        staffId,
-        staffId);
+        false,
+        teacherId,
+        teacherId);
   }
 
   /** Liest Namen und Anlagezeitpunkt der Schüler für die Anwesenheitsliste */
@@ -117,7 +117,7 @@ public class StudentRepository {
 
   /** Lädt die Daten eines vorhandenen Schülers ohne Kartenkennung */
   public StudentView findById(Long studentId) {
-    return jdbc.query(STUDENT_COLUMNS + " WHERE id = ?", this::data, studentId).getFirst();
+    return jdbc.query(SELECT_STUDENTS + " WHERE id = ?", this::studentView, studentId).getFirst();
   }
 
   /** Liefert die Klassen-ID des Schülers. Bei lock=true wird sein Datensatz zusätzlich gesperrt */
@@ -163,7 +163,7 @@ public class StudentRepository {
   }
 
   /** Liest Stammdaten, Klassen-ID und beide Fehlminutenkonten aus dem SQL-Abfrageergebnis */
-  private StudentView data(ResultSet row, int index) throws SQLException {
+  private StudentView studentView(ResultSet row, int index) throws SQLException {
     return new StudentView(
         row.getLong("id"),
         row.getString("first_name"),

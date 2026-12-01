@@ -1,5 +1,6 @@
 package de.feswiesbaden.attendance;
 
+import static de.feswiesbaden.attendance.TestData.staffSession;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -7,7 +8,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import de.feswiesbaden.attendance.login.StaffPrincipal;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -22,10 +22,6 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.mock.web.MockHttpSession;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.containers.MySQLContainer;
@@ -51,8 +47,8 @@ class LogsIntegrationTest {
   @Autowired MockMvc mvc;
 
   /**
-   * Ersetzt Rohscans und Protokoll der Fixture: drei Rohscans am 14.09., davon einer mit
-   * unbekannter Karte, einer aus einer anderen Klasse und einer am Folgetag
+   * Ersetzt Rohscans und Protokoll der Fixture: vier Rohscans am 14.09. – zwei aus Klasse 26TEST-A,
+   * einer mit unbekannter Karte und einer aus Klasse 26TEST-B – und einer am Folgetag
    */
   @BeforeEach
   void scans() {
@@ -76,35 +72,16 @@ class LogsIntegrationTest {
         """);
   }
 
-  /** Entfernt die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
+  /** Entfernt die Testdaten */
   @AfterEach
   void cleanup() {
-    SecurityContextHolder.clearContext();
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
+    TestData.clear(jdbc);
   }
 
   /** Lehrkräfte sehen ausschließlich Rohscans autorisierter Klassen */
   @Test
   void teacherSeesOnlyAccessibleRawScansNewestFirst() throws Exception {
-    var teacher = staffSession("test.teacher.a");
+    var teacher = staffSession(jdbc, "test.teacher.a");
     mvc.perform(get(RAW_SCANS).session(teacher))
         .andExpect(status().isOk())
         .andExpect(header().string("Cache-Control", "no-store"))
@@ -121,7 +98,7 @@ class LogsIntegrationTest {
   /** Suche nach Schülername, aufsteigende Sortierung und Seiten mit Gesamtzahl */
   @Test
   void filtersSortsAndPagesRawScans() throws Exception {
-    var admin = staffSession("test.admin");
+    var admin = staffSession(jdbc, "test.admin");
     mvc.perform(get(RAW_SCANS).param("search", "Test Verspaetet").session(admin))
         .andExpect(jsonPath("$.total").value(1))
         .andExpect(jsonPath("$.items[0].student").value("Verspaetet, Test"));
@@ -137,7 +114,7 @@ class LogsIntegrationTest {
   @Test
   @ExtendWith({OutputCaptureExtension.class, RfidLoggingExtension.class})
   void keepsUidOutOfTechnicalLogs(CapturedOutput output) throws Exception {
-    var admin = staffSession("test.admin");
+    var admin = staffSession(jdbc, "test.admin");
     mvc.perform(get(RAW_SCANS).param("search", "TEST-UID-002").session(admin))
         .andExpect(jsonPath("$.total").value(0));
     mvc.perform(get(RAW_SCANS).param("search", "Verspaetet").session(admin))
@@ -149,7 +126,7 @@ class LogsIntegrationTest {
   /** Das Änderungsprotokoll bleibt Lehrkräften verschlossen */
   @Test
   void teacherCannotReadAudits() throws Exception {
-    mvc.perform(get(AUDITS).session(staffSession("test.teacher.a")))
+    mvc.perform(get(AUDITS).session(staffSession(jdbc, "test.teacher.a")))
         .andExpect(status().isForbidden())
         .andExpect(content().json("{\"code\":\"ADMINISTRATOR_REQUIRED\"}"));
   }
@@ -157,7 +134,7 @@ class LogsIntegrationTest {
   /** Administratoren sehen, welche Lehrkraft oder welches Terminal einen Eintrag ausgelöst hat */
   @Test
   void adminSeesAuditActors() throws Exception {
-    var admin = staffSession("test.admin");
+    var admin = staffSession(jdbc, "test.admin");
     mvc.perform(get(AUDITS + "&sort=occurredAt&direction=asc").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.total").value(2))
@@ -180,7 +157,8 @@ class LogsIntegrationTest {
     jdbc.update(
         "INSERT INTO attendance_audit (student_id, deletion_date_id, event_type, changed_by_staff_id,"
             + " occurred_at) VALUES (2, 1, 'ACCOUNT_RESET', 3, '2026-09-14 08:00:00')");
-    mvc.perform(get(AUDITS + "&sort=eventType&direction=asc").session(staffSession("test.admin")))
+    mvc.perform(
+            get(AUDITS + "&sort=eventType&direction=asc").session(staffSession(jdbc, "test.admin")))
         .andExpect(jsonPath("$.items[0].eventType").value("ACCOUNT_RESET"))
         .andExpect(jsonPath("$.items[1].eventType").value("SCAN"));
   }
@@ -200,7 +178,7 @@ class LogsIntegrationTest {
         "/api/logs/audits" + RANGE + "&eventType=UNKNOWN"
       })
   void rejectsInvalidQueries(String url) throws Exception {
-    mvc.perform(get(url).session(staffSession("test.admin")))
+    mvc.perform(get(url).session(staffSession(jdbc, "test.admin")))
         .andExpect(status().isBadRequest())
         .andExpect(content().json("{\"code\":\"INVALID_REQUEST\"}"));
   }
@@ -210,22 +188,5 @@ class LogsIntegrationTest {
   @ValueSource(strings = {RAW_SCANS, AUDITS})
   void requiresAuthentication(String url) throws Exception {
     mvc.perform(get(url)).andExpect(status().isUnauthorized());
-  }
-
-  /** Erstellt eine Sitzung des angegebenen Testmitarbeiters */
-  private MockHttpSession staffSession(String username) {
-    var context = SecurityContextHolder.createEmptyContext();
-    context.setAuthentication(
-        UsernamePasswordAuthenticationToken.authenticated(
-            new StaffPrincipal(
-                jdbc.queryForObject("SELECT id FROM staff WHERE username=?", Long.class, username),
-                username,
-                "unused",
-                List.of()),
-            null,
-            List.of()));
-    var session = new MockHttpSession();
-    session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
-    return session;
   }
 }

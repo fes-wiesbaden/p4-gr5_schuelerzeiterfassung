@@ -13,18 +13,7 @@ public class StaffAccessRepository {
     this.jdbc = jdbc;
   }
 
-  /** Sucht die gespeicherte Mitarbeiter-ID und aktuelle Administratorrolle zum Benutzernamen */
-  public Optional<StaffIdentity> findByUsername(String username) {
-    return jdbc
-        .query(
-            "SELECT id, role FROM staff WHERE username = ?",
-            (row, index) ->
-                new StaffIdentity(row.getLong("id"), "ADMINISTRATOR".equals(row.getString("role"))),
-            username)
-        .stream()
-        .findFirst();
-  }
-
+  /** Sucht den Mitarbeiter und liest seine aktuell gespeicherte Rolle */
   public Optional<StaffIdentity> findById(Long id) {
     return jdbc
         .query(

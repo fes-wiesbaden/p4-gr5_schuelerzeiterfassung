@@ -3,7 +3,6 @@ package de.feswiesbaden.attendance.repository;
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
 import de.feswiesbaden.attendance.enums.AuditEventType;
 import de.feswiesbaden.attendance.enums.Weekday;
-import de.feswiesbaden.attendance.service.AttendanceAccountingService.ManualAbsenceEntry;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -18,7 +17,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
@@ -80,11 +78,12 @@ public class AttendanceAccountingRepository {
         today);
   }
 
-  /** Lädt die Blockzeiträume der Klasse und verwendet bei Bedarf eine Lesesperre */
+  /** Lädt die Blockzeiträume der Klasse nach Beginn sortiert, bei Bedarf mit Lesesperre */
   public List<Period> findPeriods(Long classId, boolean lock) {
     return jdbc.query(
         "SELECT b.block_plan_id, b.starts_on, b.ends_on FROM block_assignment b"
             + " JOIN class_block_assignment c ON c.block_assignment_id = b.id WHERE c.school_class_id = ?"
+            + " ORDER BY b.starts_on"
             + (lock ? " FOR SHARE" : ""),
         (row, index) ->
             new Period(
@@ -223,11 +222,6 @@ public class AttendanceAccountingRepository {
         studentId);
   }
 
-  /** Liest die noch aufbewahrten Audits eines Klassentags nach Schüler gruppiert */
-  public Map<Long, List<Audit>> findDayAudits(Long classId, LocalDate date, LocalDate today) {
-    return findClassDayAudits(classId, date, date, today).getOrDefault(date, Map.of());
-  }
-
   /** Liest aufbewahrte Audits einer Klasse nach Datum und Schüler gruppiert */
   public Map<LocalDate, Map<Long, List<Audit>>> findClassDayAudits(
       Long classId, LocalDate from, LocalDate through, LocalDate today) {
@@ -271,14 +265,22 @@ public class AttendanceAccountingRepository {
         JOIN deletion_date d ON d.id = h.deletion_date_id
         WHERE h.student_id = ? AND a.attendance_date BETWEEN ? AND ? AND d.delete_after > ?
         """,
-        grouped(row -> row.getObject("attendance_date", LocalDate.class), this::audit),
+        rows -> {
+          Map<LocalDate, List<Audit>> days = new HashMap<>();
+          while (rows.next()) {
+            days.computeIfAbsent(
+                    rows.getObject("attendance_date", LocalDate.class), date -> new ArrayList<>())
+                .add(audit(rows));
+          }
+          return days;
+        },
         studentId,
         from,
         through,
         today);
   }
 
-  /** Liest bereits abgerechnete ganze Fehltage aus aufbewahrten Anwesenheiten. */
+  /** Liest bereits abgerechnete ganze Fehltage aus aufbewahrten Anwesenheiten */
   public Map<LocalDate, AttendanceStatus> findFullAbsences(
       Long studentId, LocalDate from, LocalDate through, LocalDate today) {
     return jdbc.query(
@@ -320,8 +322,6 @@ public class AttendanceAccountingRepository {
 
   /** Liest ein Audit mit Statuswechsel und beiden Minutendeltas */
   private Audit audit(ResultSet row) throws SQLException {
-    String oldStatus = row.getString("old_status");
-    String newStatus = row.getString("new_status");
     return new Audit(
         row.getLong("id"),
         row.getObject("attendance_id", Long.class),
@@ -331,29 +331,13 @@ public class AttendanceAccountingRepository {
         row.getObject("excusal_ends_at", LocalDateTime.class),
         nullableStatus(row.getString("excusal_status")),
         row.getString("excusal_reason"),
-        newStatus == null ? null : AttendanceStatus.valueOf(newStatus),
+        nullableStatus(row.getString("new_status")),
         row.getInt("unexcused_minutes_delta"),
         row.getInt("excused_minutes_delta"),
-        oldStatus == null ? null : AttendanceStatus.valueOf(oldStatus));
+        nullableStatus(row.getString("old_status")));
   }
 
-  /** Liest eine Spalte oder ein Objekt aus der aktuellen Zeile */
-  private interface RowReader<T> {
-    T read(ResultSet row) throws SQLException;
-  }
-
-  /** Gruppiert die Zeilen in Lesereihenfolge nach dem gelesenen Schlüssel */
-  private static <K, V> ResultSetExtractor<Map<K, List<V>>> grouped(
-      RowReader<K> key, RowReader<V> value) {
-    return rows -> {
-      Map<K, List<V>> groups = new HashMap<>();
-      while (rows.next()) {
-        groups.computeIfAbsent(key.read(rows), ignored -> new ArrayList<>()).add(value.read(rows));
-      }
-      return groups;
-    };
-  }
-
+  /** Wandelt einen gespeicherten Status um; eine leere Spalte bleibt null */
   private static AttendanceStatus nullableStatus(String status) {
     return status == null ? null : AttendanceStatus.valueOf(status);
   }
@@ -396,12 +380,6 @@ public class AttendanceAccountingRepository {
         from,
         through,
         today);
-  }
-
-  /** Liest die Vormerkungen aller Schüler eines Klassentags */
-  public List<PlannedStatus> findClassPlannedStatuses(
-      Long classId, LocalDate date, LocalDate today) {
-    return findClassPlannedStatuses(classId, date, date, today);
   }
 
   /** Liest die Vormerkungen einer Klasse für einen zusammenhängenden Zeitraum */
@@ -484,7 +462,7 @@ public class AttendanceAccountingRepository {
         attendanceId);
   }
 
-  /** Übernimmt die Änderungen der Tageszählung getrennt vom unveränderten Minutenkonto. */
+  /** Übernimmt die Änderungen der Tageszählung getrennt vom unveränderten Minutenkonto */
   public void updateFullDay(Long studentId, Long attendanceId, FullDay previous, FullDay current) {
     jdbc.update(
         """
@@ -563,11 +541,17 @@ public class AttendanceAccountingRepository {
           AND h.event_type = 'MANUAL_ABSENCE_MINUTES'
         ORDER BY h.id
         """,
-        grouped(
-            row -> row.getObject("attendance_date", LocalDate.class),
-            row ->
-                new ManualAbsenceEntry(
-                    row.getInt("unexcused_minutes_delta"), row.getString("note"))),
+        rows -> {
+          Map<LocalDate, List<ManualAbsenceEntry>> days = new HashMap<>();
+          while (rows.next()) {
+            days.computeIfAbsent(
+                    rows.getObject("attendance_date", LocalDate.class), date -> new ArrayList<>())
+                .add(
+                    new ManualAbsenceEntry(
+                        rows.getInt("unexcused_minutes_delta"), rows.getString("note")));
+          }
+          return days;
+        },
         studentId,
         from,
         through,
@@ -604,6 +588,12 @@ public class AttendanceAccountingRepository {
   /** Enthält einen Schüler mit seinen wirksamen händischen Fehlminuten eines Tages */
   public record ManualAbsence(
       Long studentId, String firstName, String lastName, LocalDate date, long minutes) {}
+
+  /**
+   * Enthält eine händische Fehlminutenbuchung mit ihrem Vermerk. Negative Minuten nehmen die
+   * bisherigen Buchungen des Tages zurück; Altbestand hat keinen Vermerk
+   */
+  public record ManualAbsenceEntry(long minutes, String note) {}
 
   /** Liest Schüler-ID, Fehlminutenkonten und Erstellungszeitpunkt aus dem SQL-Abfrageergebnis */
   private Account account(ResultSet row, int index) throws SQLException {
@@ -668,7 +658,7 @@ public class AttendanceAccountingRepository {
   /** Enthält ID, Datum und aktuellen Status einer Tagesanwesenheit */
   public record DayAttendance(Long id, LocalDate date, AttendanceStatus status, FullDay fullDay) {}
 
-  /** Ein ganzer Fehltag und die Minuten, die bereits in seiner Tageszählung enthalten sind. */
+  /** Ein ganzer Fehltag und die Minuten, die bereits in seiner Tageszählung enthalten sind */
   public record FullDay(AttendanceStatus status, int unexcusedMinutes, int excusedMinutes) {
     public static final FullDay NONE = new FullDay(null, 0, 0);
 

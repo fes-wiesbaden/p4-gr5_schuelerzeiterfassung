@@ -48,7 +48,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft klassenweise Kontenresets und Blockplanwechsel mit MySQL */
-@SpringBootTest(properties = "attendance.retention.scheduling.enabled=false")
+@SpringBootTest
 @Testcontainers
 @Sql("/fixtures/attendance.sql")
 class ClassAccountsIntegrationTest {
@@ -151,7 +151,7 @@ class ClassAccountsIntegrationTest {
                     .containsEntry("terminal_id", null)
                     .containsEntry("old_status", null)
                     .containsEntry("new_status", null)
-                    .containsEntry("occurred_at", java.time.LocalDateTime.of(2026, 9, 14, 9, 0))
+                    .containsEntry("occurred_at", LocalDateTime.of(2026, 9, 14, 9, 0))
                     .containsEntry("unexcused_minutes_delta", 0)
                     .containsEntry("excused_minutes_delta", 0));
     assertThat(
@@ -180,24 +180,6 @@ class ClassAccountsIntegrationTest {
         .isZero();
     assertThat(jdbc.queryForList("SELECT * FROM deletion_date ORDER BY id")).isEqualTo(deadlines);
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM raw_scan", Integer.class)).isEqualTo(7);
-  }
-
-  /** Setzt den angegebenen Testmitarbeiter als authentifizierten Benutzer */
-  private void signIn(String username) {
-    SecurityContextHolder.getContext()
-        .setAuthentication(
-            UsernamePasswordAuthenticationToken.authenticated(
-                new StaffPrincipal(
-                    jdbc
-                        .queryForList("SELECT id FROM staff WHERE username=?", Long.class, username)
-                        .stream()
-                        .findFirst()
-                        .orElse(-1L),
-                    username,
-                    "unused",
-                    List.of()),
-                null,
-                List.of()));
   }
 
   /** Prüft den auditierten Abschlussreset durch Admin oder Klassenleitung beim Planwechsel */
@@ -529,30 +511,13 @@ class ClassAccountsIntegrationTest {
     assertThat(studentBalance()).isZero();
   }
 
-  /** Weist Klasse 1 einen weiteren Block ab dem 28.09.2026 im aktuellen Plan zu */
-  private void assignFollowingBlock() {
-    jdbc.update(
-        "INSERT INTO block_assignment (id, block_plan_id, starts_on, ends_on)"
-            + " VALUES (3, 1, '2026-09-28', '2026-10-02')");
-    jdbc.update(
-        "INSERT INTO class_block_assignment (school_class_id, block_assignment_id) VALUES (1, 3)");
-  }
-
-  /** Liefert die Summe beider Fehlminutenkonten von Schüler 1 */
-  private int studentBalance() {
-    return jdbc.queryForObject(
-        "SELECT unexcused_minutes_account + excused_minutes_account FROM student WHERE id = 1",
-        Integer.class);
-  }
-
   /**
    * Prüft, dass die Abrechnung mit dem ganzen Berliner Erstellungstag des Schülerdatensatzes
    * beginnt
    */
   @ParameterizedTest
   @CsvSource({"2026-09-14T08:45:00,true", "2026-09-14T22:30:00,false"})
-  void expectedDaysStartWithTheWholeBerlinEnrollmentDay(
-      java.time.LocalDateTime enrolled, boolean monday) {
+  void expectedDaysStartWithTheWholeBerlinEnrollmentDay(LocalDateTime enrolled, boolean monday) {
     Long student = students.create(1L, "Test", "Aufnahme", LocalDate.of(2008, 1, 1));
     jdbc.update("UPDATE student SET created_at = ? WHERE id = ?", enrolled, student);
     setTime("2026-09-15T16:00:00Z");
@@ -782,12 +747,6 @@ class ClassAccountsIntegrationTest {
     assertThat(resetCount()).isZero();
   }
 
-  /** Zählt die gespeicherten Kontenreset-Audits */
-  private int resetCount() {
-    return jdbc.queryForObject(
-        "SELECT COUNT(*) FROM attendance_audit WHERE event_type = 'ACCOUNT_RESET'", Integer.class);
-  }
-
   /** Prüft vollständige Schüleraudits für jeden von zwei parallelen Klassenresets */
   @Test
   void concurrentResetsEachAuditTheWholeClass() throws Exception {
@@ -885,6 +844,46 @@ class ClassAccountsIntegrationTest {
   /** Legt einen festen Folgeplan für den Planwechseltest an */
   private Long nextPlan() {
     return plans.create("Folgeplan", LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31));
+  }
+
+  /** Weist Klasse 1 einen weiteren Block ab dem 28.09.2026 im aktuellen Plan zu */
+  private void assignFollowingBlock() {
+    jdbc.update(
+        "INSERT INTO block_assignment (id, block_plan_id, starts_on, ends_on)"
+            + " VALUES (3, 1, '2026-09-28', '2026-10-02')");
+    jdbc.update(
+        "INSERT INTO class_block_assignment (school_class_id, block_assignment_id) VALUES (1, 3)");
+  }
+
+  /** Liefert die Summe beider Fehlminutenkonten von Schüler 1 */
+  private int studentBalance() {
+    return jdbc.queryForObject(
+        "SELECT unexcused_minutes_account + excused_minutes_account FROM student WHERE id = 1",
+        Integer.class);
+  }
+
+  /** Zählt die gespeicherten Kontenreset-Audits */
+  private int resetCount() {
+    return jdbc.queryForObject(
+        "SELECT COUNT(*) FROM attendance_audit WHERE event_type = 'ACCOUNT_RESET'", Integer.class);
+  }
+
+  /** Setzt den angegebenen Testmitarbeiter als authentifizierten Benutzer */
+  private void signIn(String username) {
+    SecurityContextHolder.getContext()
+        .setAuthentication(
+            UsernamePasswordAuthenticationToken.authenticated(
+                new StaffPrincipal(
+                    jdbc
+                        .queryForList("SELECT id FROM staff WHERE username=?", Long.class, username)
+                        .stream()
+                        .findFirst()
+                        .orElse(-1L),
+                    username,
+                    "unused",
+                    List.of()),
+                null,
+                List.of()));
   }
 
   /** Setzt den aktuellen Zeitpunkt der Testuhr */

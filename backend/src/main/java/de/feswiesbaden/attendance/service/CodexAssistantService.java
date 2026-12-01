@@ -1,12 +1,13 @@
 package de.feswiesbaden.attendance.service;
 
+import static de.feswiesbaden.attendance.service.AttendanceAccountingService.BERLIN;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.io.IOException;
 import java.time.Clock;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -141,7 +142,7 @@ public class CodexAssistantService {
             routes,
             page == null ? "unbekannt" : page,
             admin ? "Verwaltung" : "Lehrkraft",
-            LocalDate.now(clock.withZone(AttendanceAccountingService.BERLIN)),
+            clock.instant().atZone(BERLIN).toLocalDate(),
             mapper.writeValueAsString(messages));
   }
 
@@ -165,6 +166,6 @@ public class CodexAssistantService {
       String reason,
       Command command) {}
 
-  /** Enthält eine vom Modell vorgeschlagene Aktion aus dem festen Katalog. */
+  /** Enthält eine vom Modell vorgeschlagene Aktion aus dem festen Katalog */
   public record Command(String key, Map<String, String> fields) {}
 }

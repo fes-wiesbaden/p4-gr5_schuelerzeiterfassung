@@ -21,6 +21,7 @@ public class DeletionDateService {
     return deletionDates.getOrCreate(deletionDateFor(endsOn));
   }
 
+  /** Liefert die ID des Löschdatums zum Planende oder null, ohne ein Löschdatum anzulegen */
   public Long findId(LocalDate endsOn) {
     return deletionDates.findId(deletionDateFor(endsOn));
   }

@@ -3,6 +3,7 @@ package de.feswiesbaden.attendance.service;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository;
 import de.feswiesbaden.attendance.repository.BlockPlanRepository;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
+import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassOptions;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassPlan;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -15,7 +16,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Verwaltet berechtigte Klassenzugriffe, Klassenanlage, Kontenresets und Planwechsel */
+/**
+ * Verwaltet Klassen: berechtigte Klassenlisten, Anlage, Änderung und Löschung, Kontenresets,
+ * Planwechsel und Blockzuordnungen
+ */
 @Service
 public class SchoolClassService {
   private final SchoolClassRepository classes;
@@ -24,7 +28,7 @@ public class SchoolClassService {
 
   private final AttendanceAccountingRepository accounting;
 
-  private final AttendanceAccountingService verification;
+  private final AttendanceAccountingService attendance;
 
   private final DeletionDateService deletionDates;
 
@@ -40,7 +44,7 @@ public class SchoolClassService {
       SchoolClassRepository classes,
       StaffAuthorization authorization,
       AttendanceAccountingRepository accounting,
-      AttendanceAccountingService verification,
+      AttendanceAccountingService attendance,
       DeletionDateService deletionDates,
       RetentionService retention,
       Clock clock,
@@ -49,7 +53,7 @@ public class SchoolClassService {
     this.classes = classes;
     this.authorization = authorization;
     this.accounting = accounting;
-    this.verification = verification;
+    this.attendance = attendance;
     this.deletionDates = deletionDates;
     this.retention = retention;
     this.clock = clock;
@@ -71,6 +75,13 @@ public class SchoolClassService {
                     schoolClass.blockPlanId(),
                     schoolClass.timetableId()))
         .toList();
+  }
+
+  /** Liefert jedem Mitarbeiter die Blockpläne und Stundenpläne zur Auswahl für eine neue Klasse */
+  @Transactional(readOnly = true)
+  public ClassOptions options() {
+    authorization.currentStaff();
+    return classes.options();
   }
 
   /** Prüft die Klassendaten und weist anlegende Lehrkräfte selbst als Klassenleitung zu */
@@ -99,6 +110,35 @@ public class SchoolClassService {
   }
 
   /**
+   * Ändert als Administrator Klassenkürzel und Klassenleitung. Eine fehlende Klasse oder ein
+   * Mitarbeiter ohne Rolle LEHRKRAFT wird als nicht gefunden gemeldet. Länge und Pflichtangaben
+   * prüft der Controller
+   */
+  @Transactional
+  public void update(Long classId, String classCode, Long classTeacherId) {
+    authorization.requireAdministrator();
+    if (classes.updateClass(classId, classCode.strip(), classTeacherId) == 0) {
+      throw new IllegalArgumentException("MASTER_DATA_NOT_FOUND");
+    }
+  }
+
+  /**
+   * Löscht als Administrator eine Klasse ohne Schüler samt Lehr- und Blockzuordnungen. Blockpläne,
+   * Blöcke und Stundenpläne bleiben erhalten
+   */
+  @Transactional
+  public void delete(Long classId) {
+    authorization.requireAdministrator();
+    if (classes.lockClassTeacher(classId).isEmpty()) {
+      throw new IllegalArgumentException("MASTER_DATA_NOT_FOUND");
+    }
+    if (classes.hasStudents(classId)) {
+      throw new IllegalStateException("CLASS_HAS_STUDENTS");
+    }
+    classes.deleteEmptyClass(classId);
+  }
+
+  /**
    * Setzt als Administrator beide Fehlminutenkonten aller Klassenschüler zurück. Offene
    * Tagesabrechnungen werden vorher nachgeholt. Noch laufende oder spätere heutige Slots verhindern
    * den Reset. Jeder Schüler erhält ein ACCOUNT_RESET-Protokoll, auch bei leeren Konten. Der
@@ -121,11 +161,11 @@ public class SchoolClassService {
     }
     var now =
         LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).truncatedTo(ChronoUnit.SECONDS);
-    verification.requireNoRemainingSlots(plan, now);
-    if (verification.completeDays(plan, accounts, deadline.getId(), now) > 0) {
+    attendance.requireNoRemainingSlots(plan, now);
+    if (attendance.completeDays(plan, accounts, deadline.getId(), now) > 0) {
       accounts = accounting.lockAccounts(plan.classId());
     }
-    verification.requireFullyAccounted(plan, accounts, deadline.getId(), now);
+    attendance.requireFullyAccounted(plan, accounts, deadline.getId(), now);
     for (var account : accounts) {
       accounting.reset(account, actorId, deadline.getId(), now);
     }
@@ -143,17 +183,15 @@ public class SchoolClassService {
   @Transactional
   public void changeBlockPlan(Long classId, Long expectedPlanId, Long nextPlanId) {
     var actor = authorization.currentStaff();
-    if (!actor.administrator()) {
-      authorization.requireClassManagement(classId, actor);
-    }
+    authorization.requireClassManagement(classId, actor);
     var plan = lockExpectedPlan(classId, expectedPlanId);
     var now = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
     var today = AttendanceAccountingService.berlinDate(now);
-    if (!today.isAfter(plan.endsOn()) || classes.hasUnfinishedBlocks(plan.planId(), today)) {
+    if (!today.isAfter(plan.endsOn()) || blockPlans.hasUnfinishedBlocks(plan.planId(), today)) {
       throw new IllegalStateException("CURRENT_PLAN_NOT_FINISHED");
     }
     var nextPlan =
-        classes
+        blockPlans
             .lockPlanDates(nextPlanId)
             .orElseThrow(() -> new IllegalArgumentException("BLOCK_PLAN_NOT_FOUND"));
     if (!nextPlan.startsOn().isAfter(plan.endsOn())) {
@@ -187,12 +225,10 @@ public class SchoolClassService {
       throw new IllegalArgumentException("BLOCK_ASSIGNMENT_BELONGS_TO_ANOTHER_PLAN");
     }
     // Vor der Raumprüfung, da eine geteilte Stundenplannutzung sonst als Raumkonflikt erscheint
-    if (classes.findPeriodsByTimetable(plan.timetableId()).stream()
-        .anyMatch(
-            other ->
-                !other.classId().equals(classId)
-                    && other.overlaps(block.startsOn(), block.endsOn()))) {
-      throw new IllegalStateException("TIMETABLE_REUSE_NOT_ALLOWED");
+    for (var other : classes.findPeriodsByTimetable(plan.timetableId())) {
+      if (!other.classId().equals(classId) && other.overlaps(block.startsOn(), block.endsOn())) {
+        throw new IllegalStateException("TIMETABLE_REUSE_NOT_ALLOWED");
+      }
     }
     timetables.requireRoomAvailable(
         classId, plan.timetableId(), block.startsOn(), block.endsOn(), null);

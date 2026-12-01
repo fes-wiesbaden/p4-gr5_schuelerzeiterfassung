@@ -1,5 +1,6 @@
 package de.feswiesbaden.attendance;
 
+import static de.feswiesbaden.attendance.TestData.signIn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -10,12 +11,17 @@ import de.feswiesbaden.attendance.service.RfidUidService;
 import de.feswiesbaden.attendance.service.SchoolClassService;
 import de.feswiesbaden.attendance.service.StudentService;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map.Entry;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -33,12 +39,12 @@ import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-/** Prüft Rollen, Klassenrechte und Schülerverwaltung mit MySQL */
-@SpringBootTest(properties = "attendance.retention.scheduling.enabled=false")
+/** Prüft Rollen und Klassenrechte bei der Klassen-, Schüler- und Kartenverwaltung mit MySQL */
+@SpringBootTest
 @Testcontainers
 @Sql("/fixtures/attendance.sql")
 @ExtendWith(OutputCaptureExtension.class)
-class Issue23IntegrationTest {
+class StaffPermissionsIntegrationTest {
   @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
 
   @Autowired JdbcTemplate jdbc;
@@ -53,29 +59,11 @@ class Issue23IntegrationTest {
 
   @Autowired ObjectMapper mapper;
 
-  /** Entfernt den Sicherheitskontext und die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
+  /** Entfernt den Sicherheitskontext und die Testdaten */
   @AfterEach
   void cleanup() {
     SecurityContextHolder.clearContext();
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
+    TestData.clear(jdbc);
   }
 
   /**
@@ -85,44 +73,28 @@ class Issue23IntegrationTest {
   void listsOnlyClassesAuthorizedByClassTeacherOrTeachingAssignment() {
     jdbc.update("DELETE FROM teacher_class WHERE staff_id = 1 AND school_class_id = 1");
     jdbc.update("INSERT INTO teacher_class (staff_id, school_class_id) VALUES (2, 3)");
-    signIn("test.teacher.a");
+    signIn(jdbc, "test.teacher.a");
     assertThat(classes.list()).extracting(SchoolClassService.ClassView::id).containsExactly(1L, 3L);
-    signIn("test.teacher.b");
+    signIn(jdbc, "test.teacher.b");
     assertThat(classes.list()).extracting(SchoolClassService.ClassView::id).containsExactly(2L, 3L);
-    signIn("test.admin");
+    signIn(jdbc, "test.admin");
     assertThat(classes.list())
         .extracting(SchoolClassService.ClassView::id)
         .containsExactly(1L, 2L, 3L);
-  }
-
-  /** Setzt den angegebenen Testmitarbeiter als authentifizierten Benutzer */
-  private void signIn(String username) {
-    SecurityContextHolder.getContext()
-        .setAuthentication(
-            UsernamePasswordAuthenticationToken.authenticated(
-                new StaffPrincipal(
-                    jdbc.queryForObject(
-                        "SELECT id FROM staff WHERE username=?", Long.class, username),
-                    username,
-                    "unused",
-                    List.of()),
-                null,
-                List.of()));
   }
 
   /** Prüft die Schülerverwaltung durch die Klassenleitung ohne zusätzliche Unterrichtszuordnung */
   @Test
   void classTeacherManagesStudentNamesAndBirthDateWithoutTeachingAssignment() {
     jdbc.update("DELETE FROM teacher_class WHERE staff_id = 1");
-    signIn("test.teacher.a");
+    signIn(jdbc, "test.teacher.a");
     Long id = students.create(1L, " Neu ", " Schueler ", LocalDate.of(2008, 2, 3));
     assertThat(students.get(id))
         .isEqualTo(
             new StudentService.StudentView(
                 id, "Neu", "Schueler", LocalDate.of(2008, 2, 3), 1L, 0, 0, 0, 0, 0, 0, 0, 0));
     assertThat(students.list(1L)).extracting(StudentService.StudentView::id).contains(id);
-    assertThat(jdbc.queryForObject("SELECT rfid_uid FROM student WHERE id = ?", String.class, id))
-        .isNull();
+    assertThat(uidOf(id)).isNull();
     students.update(id, "Geaendert", "Name", LocalDate.of(2008, 3, 4));
     assertThat(students.get(id).firstName()).isEqualTo("Geaendert");
     assertThat(students.get(id).lastName()).isEqualTo("Name");
@@ -134,7 +106,7 @@ class Issue23IntegrationTest {
   /** Prüft Klassenanlage mit vorhandenen Plänen und serverseitig bestimmter Klassenleitung */
   @Test
   void createsClassesWithExistingPlansAndServerControlledClassTeacher() {
-    signIn("test.teacher.b");
+    signIn(jdbc, "test.teacher.b");
     Long own = classes.create(" Freier Code ", null, 1L, 1L);
     assertThat(classes.list())
         .contains(new SchoolClassService.ClassView(own, "Freier Code", 2L, 1L, 1L));
@@ -150,10 +122,23 @@ class Issue23IntegrationTest {
         .isZero();
     Long student = students.create(own, "Test", "Neu", LocalDate.of(2008, 1, 1));
     assertThat(students.get(student).classId()).isEqualTo(own);
-    signIn("test.admin");
+    signIn(jdbc, "test.admin");
     Long other = classes.create("Admin-Klasse", 1L, 1L, 2L);
     assertThat(classes.list())
         .contains(new SchoolClassService.ClassView(other, "Admin-Klasse", 1L, 1L, 2L));
+  }
+
+  /** Prüft, dass Lehrkräfte weder Karten verwalten noch Blockpläne anlegen dürfen */
+  @ParameterizedTest
+  @ValueSource(strings = {"test.teacher.a", "test.teacher.b"})
+  void teachersCannotManageCardsOrCreateBlockPlans(String username) {
+    signIn(jdbc, username);
+    assertThatThrownBy(() -> uids.assign(1L, "04A3B2C1")).isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(() -> uids.remove(1L)).isInstanceOf(AccessDeniedException.class);
+    assertThatThrownBy(() -> plans.create("Test", LocalDate.now(), LocalDate.now()))
+        .isInstanceOf(AccessDeniedException.class);
+    assertThat(uidOf(1L)).isEqualTo("TEST-UID-001");
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM block_plan", Integer.class)).isOne();
   }
 
   /** Prüft, dass die gespeicherte Rolle auch bei veralteten Sitzungsrechten maßgeblich bleibt */
@@ -181,7 +166,7 @@ class Issue23IntegrationTest {
   @Test
   void teachingTeacherReadsButCannotManageStudents() {
     jdbc.update("INSERT INTO teacher_class (staff_id, school_class_id) VALUES (2, 1)");
-    signIn("test.teacher.b");
+    signIn(jdbc, "test.teacher.b");
     var before = students.get(1L);
     assertThat(students.list(1L)).hasSize(6);
     assertThatThrownBy(() -> students.create(1L, "Test", "Verboten", LocalDate.of(2008, 1, 1)))
@@ -196,7 +181,7 @@ class Issue23IntegrationTest {
   /** Prüft die Ablehnung fremder Klassen und Schüler ohne Datenänderung */
   @Test
   void rejectsAccessToForeignClassAndStudents() {
-    signIn("test.teacher.b");
+    signIn(jdbc, "test.teacher.b");
     assertThatThrownBy(() -> students.list(1L)).isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> students.get(1L)).isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> students.create(1L, "Test", "Verboten", LocalDate.of(2008, 1, 1)))
@@ -204,7 +189,7 @@ class Issue23IntegrationTest {
     assertThatThrownBy(() -> students.update(1L, "Test", "Verboten", LocalDate.of(2008, 1, 1)))
         .isInstanceOf(AccessDeniedException.class);
     assertThatThrownBy(() -> students.delete(1L)).isInstanceOf(AccessDeniedException.class);
-    signIn("test.admin");
+    signIn(jdbc, "test.admin");
     assertThat(students.get(1L).lastName()).isEqualTo("Ohne-Scan");
     assertThat(students.list(1L)).hasSize(6);
   }
@@ -253,6 +238,7 @@ class Issue23IntegrationTest {
     assertThatThrownBy(
             () -> plans.create("Verboten", LocalDate.of(2027, 1, 1), LocalDate.of(2027, 12, 31)))
         .isInstanceOf(AccessDeniedException.class);
+    assertThat(uidOf(1L)).isEqualTo("TEST-UID-001");
   }
 
   /**
@@ -260,7 +246,7 @@ class Issue23IntegrationTest {
    */
   @Test
   void administratorManagesStudentsAcrossClassesWithoutChangingUidClassOrAccounts() {
-    signIn("test.admin");
+    signIn(jdbc, "test.admin");
     var before = students.get(7L);
     students.update(7L, "Neu", "Name", LocalDate.of(2008, 3, 4));
     assertThat(students.get(7L))
@@ -279,8 +265,7 @@ class Issue23IntegrationTest {
                 before.excusedHours(),
                 before.unexcusedPartialMinutes(),
                 before.excusedPartialMinutes()));
-    assertThat(jdbc.queryForObject("SELECT rfid_uid FROM student WHERE id = 7", String.class))
-        .isEqualTo("TEST-UID-007");
+    assertThat(uidOf(7L)).isEqualTo("TEST-UID-007");
     Long id = students.create(3L, "Test", "Neu", LocalDate.of(2008, 1, 1));
     assertThat(students.get(id).classId()).isEqualTo(3L);
     students.delete(id);
@@ -288,40 +273,30 @@ class Issue23IntegrationTest {
   }
 
   /**
-   * Prüft die Ablehnung einer Schülerlöschung mit Anwesenheits- oder Audithistorie ohne
-   * Datenverlust
+   * Prüft die Ablehnung einer Schülerlöschung mit Anwesenheitshistorie ohne Datenverlust. Den Fall
+   * einer reinen Audithistorie prüft RetentionIntegrationTest zusammen mit der späteren Löschung
    */
-  @ParameterizedTest
-  @ValueSource(strings = {"attendance", "audit"})
-  void rejectsDeletionWithAttendanceOrAuditHistoryWithoutDataLoss(String history) {
-    signIn("test.teacher.a");
+  @Test
+  void rejectsDeletionWithAttendanceHistoryWithoutDataLoss() {
+    signIn(jdbc, "test.teacher.a");
     Long id = students.create(1L, "Test", "Historie", LocalDate.of(2008, 1, 1));
-    if (history.equals("attendance")) {
-      jdbc.update(
-          "INSERT INTO attendance (student_id, attendance_date, status) VALUES (?, '2026-09-14', 'ANWESEND')",
-          id);
-    } else {
-      jdbc.update(
-          "INSERT INTO attendance_audit (student_id, deletion_date_id, event_type, occurred_at)"
-              + " VALUES (?, 1, 'ACCOUNT_RESET', '2026-09-14')",
-          id);
-    }
+    jdbc.update(
+        "INSERT INTO attendance (student_id, attendance_date, status) VALUES (?, '2026-09-14', 'ANWESEND')",
+        id);
     var before = students.get(id);
     var attendances = jdbc.queryForList("SELECT * FROM attendance ORDER BY id");
-    var audits = jdbc.queryForList("SELECT * FROM attendance_audit ORDER BY id");
     assertThatThrownBy(() -> students.delete(id)).hasMessage("STUDENT_HAS_HISTORY").hasNoCause();
     assertThat(students.get(id)).isEqualTo(before);
     assertThat(jdbc.queryForList("SELECT * FROM attendance ORDER BY id")).isEqualTo(attendances);
-    assertThat(jdbc.queryForList("SELECT * FROM attendance_audit ORDER BY id")).isEqualTo(audits);
   }
 
   /** Prüft unzulässige Klassenleitungen durch fremde, fehlende oder ungeeignete Mitarbeiter */
   @Test
   void cannotChooseForeignClassTeacherOrUseAdministratorAsClassTeacher() {
-    signIn("test.teacher.a");
+    signIn(jdbc, "test.teacher.a");
     assertThatThrownBy(() -> classes.create("Verboten", 2L, 1L, 1L))
         .isInstanceOf(AccessDeniedException.class);
-    signIn("test.admin");
+    signIn(jdbc, "test.admin");
     assertThatThrownBy(() -> classes.create("Verboten", 3L, 1L, 1L)).hasMessage("INVALID_CLASS");
     assertThatThrownBy(() -> classes.create("Verboten", 999L, 1L, 1L)).hasMessage("INVALID_CLASS");
     assertThatThrownBy(() -> classes.create("Verboten", null, 1L, 1L)).hasMessage("INVALID_CLASS");
@@ -331,8 +306,8 @@ class Issue23IntegrationTest {
   /** Prüft Klassenkennung und vorhandene Pläne vor dem Speichern einer neuen Klasse */
   @Test
   void validatesClassCodeAndExistingPlansWithoutWriting() {
-    signIn("test.admin");
-    for (String code : java.util.Arrays.asList(null, "", " ", "X".repeat(31))) {
+    signIn(jdbc, "test.admin");
+    for (String code : Arrays.asList(null, "", " ", "X".repeat(31))) {
       assertThatThrownBy(() -> classes.create(code, 1L, 1L, 1L)).hasMessage("INVALID_CLASS");
     }
     assertThatThrownBy(() -> classes.create("Neu", 1L, null, 1L)).hasMessage("INVALID_CLASS");
@@ -348,9 +323,9 @@ class Issue23IntegrationTest {
   /** Prüft ungültige Schülerdaten und fehlende Schüler ohne Änderung gespeicherter Daten */
   @Test
   void validatesStudentNamesAndBirthDateWithoutChangingStoredData() {
-    signIn("test.teacher.a");
+    signIn(jdbc, "test.teacher.a");
     var before = students.get(1L);
-    for (String name : java.util.Arrays.asList(null, "", " ", "X".repeat(101))) {
+    for (String name : Arrays.asList(null, "", " ", "X".repeat(101))) {
       assertThatThrownBy(() -> students.create(1L, name, "Test", LocalDate.of(2008, 1, 1)))
           .hasMessage("INVALID_STUDENT");
       assertThatThrownBy(() -> students.update(1L, "Test", name, LocalDate.of(2008, 1, 1)))
@@ -373,7 +348,7 @@ class Issue23IntegrationTest {
   /** Prüft Schüleransichten und Fehlermeldungen auf den Schutz der Kartenkennungen */
   @Test
   void studentViewsExposeNoUidAndFailuresDoNotLogIt(CapturedOutput output) throws Exception {
-    signIn("test.teacher.a");
+    signIn(jdbc, "test.teacher.a");
     String view = mapper.writeValueAsString(students.get(1L));
     assertThat(mapper.readTree(view).properties())
         .extracting(Entry::getKey)
@@ -395,5 +370,102 @@ class Issue23IntegrationTest {
     assertThat(mapper.writeValueAsString(classes.list())).doesNotContain("TEST-UID", "rfid");
     assertThatThrownBy(() -> students.delete(1L)).hasMessage("STUDENT_HAS_HISTORY").hasNoCause();
     assertThat(output.getAll()).doesNotContain("TEST-UID");
+  }
+
+  /** Prüft das Zuweisen, Ersetzen und Entfernen gültiger Kartenkennungen */
+  @ParameterizedTest
+  @ValueSource(strings = {"04A3B2C1", "04A3B2C1D2E3F4", "04A3B2C1D2E3F4A5B6C7"})
+  void assignsReplacesAndRemovesUid(String uid) {
+    signIn(jdbc, "test.admin");
+    uids.assign(1L, uid);
+    uids.assign(1L, uid);
+    assertThat(uidOf(1L)).isEqualTo(uid);
+    uids.assign(1L, "DEADBEEF");
+    assertThat(uidOf(1L)).isEqualTo("DEADBEEF");
+    uids.remove(1L);
+    uids.remove(2L);
+    assertThat(uidOf(1L)).isNull();
+    assertThat(uidOf(2L)).isNull();
+    uids.assign(2L, uid);
+    assertThat(uidOf(2L)).isEqualTo(uid);
+  }
+
+  /** Prüft, dass ungültige Kartenkennungen die Zuordnung nicht verändern */
+  @ParameterizedTest
+  @NullAndEmptySource
+  @ValueSource(
+      strings = {
+        "04a3b2c1",
+        "04:A3:B2:C1",
+        " 04A3B2C1",
+        "04A3B2C1\n",
+        "ABC",
+        "GGGGGGGG",
+        "000000000000"
+      })
+  void rejectsInvalidUidWithoutChangingStudent(String uid) {
+    signIn(jdbc, "test.admin");
+    assertThatThrownBy(() -> uids.assign(1L, uid))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage("INVALID_RFID_UID")
+        .hasNoCause();
+    assertThat(uidOf(1L)).isEqualTo("TEST-UID-001");
+  }
+
+  /** Prüft die Ablehnung von Kartenänderungen für nicht vorhandene Schüler */
+  @Test
+  void rejectsCardChangesForUnknownStudents() {
+    signIn(jdbc, "test.admin");
+    assertThatThrownBy(() -> uids.assign(999L, "04A3B2C1")).hasMessage("STUDENT_NOT_FOUND");
+    assertThatThrownBy(() -> uids.remove(999L)).hasMessage("STUDENT_NOT_FOUND");
+  }
+
+  /** Prüft, dass ein UID-Konflikt beide Zuordnungen erhält und keine UID im Log erscheint */
+  @Test
+  void uidConflictPreservesAssignmentsAndDoesNotLeak(CapturedOutput output) {
+    String uid = "04A3B2C1";
+    signIn(jdbc, "test.admin");
+    uids.assign(1L, uid);
+    assertThatThrownBy(() -> uids.assign(2L, uid))
+        .hasMessage("RFID_UID_ALREADY_ASSIGNED")
+        .hasNoCause();
+    assertThat(uidOf(1L)).isEqualTo(uid);
+    assertThat(uidOf(2L)).isEqualTo("TEST-UID-002");
+    assertThat(output.getAll()).doesNotContain(uid);
+  }
+
+  /** Prüft, dass bei gleichzeitiger Zuordnung nur ein Schüler dieselbe Karte erhält */
+  @Test
+  void concurrentUidAssignmentHasOnlyOneWinner(CapturedOutput output) throws Exception {
+    CyclicBarrier barrier = new CyclicBarrier(2);
+    try (var workers = Executors.newFixedThreadPool(2)) {
+      var first = workers.submit(() -> assignTogether(barrier, 1L));
+      var second = workers.submit(() -> assignTogether(barrier, 2L));
+      assertThat(List.of(first.get(30, TimeUnit.SECONDS), second.get(30, TimeUnit.SECONDS)))
+          .containsExactlyInAnyOrder("ASSIGNED", "RFID_UID_ALREADY_ASSIGNED");
+    }
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM student WHERE rfid_uid = '04A3B2C1'", Integer.class))
+        .isEqualTo(1);
+    assertThat(output.getAll()).doesNotContain("04A3B2C1");
+  }
+
+  /** Startet eine Kartenzuordnung nach der gemeinsamen Freigabe beider Testthreads */
+  private String assignTogether(CyclicBarrier barrier, Long studentId) throws Exception {
+    signIn(jdbc, "test.admin");
+    barrier.await(10, TimeUnit.SECONDS);
+    try {
+      uids.assign(studentId, "04A3B2C1");
+      return "ASSIGNED";
+    } catch (IllegalArgumentException conflict) {
+      return conflict.getMessage();
+    }
+  }
+
+  /** Liest die gespeicherte Kartenkennung des Testschülers */
+  private String uidOf(Long studentId) {
+    return jdbc.queryForObject(
+        "SELECT rfid_uid FROM student WHERE id = ?", String.class, studentId);
   }
 }
