@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import PrimeVue from 'primevue/config'
 import { routeLocationKey, routerKey } from 'vue-router'
@@ -8,8 +8,6 @@ import { timetableDraft } from '@/api/timetableImport'
 import { useAuthStore } from '@/stores/auth'
 import { stubApi } from '../../test/stubApi'
 import AttendanceAssistant from './AttendanceAssistant.vue'
-
-enableAutoUnmount(afterEach)
 
 afterEach(() => {
   timetableDraft.value = undefined
@@ -131,7 +129,9 @@ it('erstellt aus der Chatantwort eine Vorschau und bucht erst nach der Bestätig
 
   await click(wrapper, 'Entschuldigung buchen')
   expect(fetchMock.mock.lastCall?.[0]).toBe(confirmation)
-  expect(wrapper.text()).toContain('Entschuldigung gebucht.')
+  expect(wrapper.text()).toContain(
+    'Entschuldigung für Beispiel, Robin gebucht.'
+  )
 })
 
 it('zeigt beim Löschen erst den konkreten Schüler an und sendet DELETE nur nach Bestätigung', async () => {

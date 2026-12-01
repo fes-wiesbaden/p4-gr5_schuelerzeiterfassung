@@ -3,24 +3,17 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 
-import { todayInBerlin } from '@/api/attendance'
 import { classCodeKey } from '@/api/students'
 import {
   validityProblem,
   type ClassTarget,
   type TimetableDraft
 } from '@/api/timetableImport'
-import { formatDate, toCalendarDate, toIsoDate } from '@/dateTime'
-import GermanDateInput from './GermanDateInput.vue'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import { addDays, formatDate, todayInBerlin } from '@/dateTime'
 
 const props = defineProps<{ draft: TimetableDraft }>()
 const emit = defineEmits<{ done: [target: ClassTarget]; cancel: [] }>()
-
-function nextDay(iso: string) {
-  const date = toCalendarDate(iso) ?? new Date()
-  date.setDate(date.getDate() + 1)
-  return toIsoDate(date)
-}
 
 // Schritt 1 klärt die Klasse, Schritt 2 nur bei einer noch unbekannten Klasse,
 // ob sie gleich mit angelegt werden soll, Schritt 3 den Gültigkeitszeitraum
@@ -30,7 +23,7 @@ const field = ref<{ $el: HTMLInputElement }>()
 const heading = ref<HTMLElement>()
 const hint = ref('')
 const today = todayInBerlin()
-const tomorrow = nextDay(today)
+const tomorrow = addDays(today, 1)
 
 // Vorschlag: die Woche vom Bild, sofern sie noch vor uns liegt, sonst morgen
 const validFrom = ref(
@@ -40,11 +33,13 @@ const validFrom = ref(
 )
 const validUntil = ref('')
 
-const existing = computed(() =>
-  props.draft.classes.find(
+// Wie im Backend gilt nur ein eindeutiger Treffer als bestehende Klasse
+const existing = computed(() => {
+  const matches = props.draft.classes.filter(
     (entry) => classCodeKey(entry.classCode) === classCodeKey(code.value)
   )
-)
+  return matches.length === 1 ? matches[0] : undefined
+})
 // Noch nicht beendete Unterrichtsblöcke der Klasse als schnelle Auswahl
 const blocks = computed(() =>
   (existing.value?.blocks ?? []).filter((block) => block.endsOn > today)

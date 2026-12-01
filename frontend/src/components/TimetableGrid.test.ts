@@ -44,7 +44,6 @@ it('markiert ausgefallene Stunden und meldet Klicks auf Stunde und Tag', async (
   expect(day.attributes('aria-label')).toBe('Ganzer Tag fällt aus: Montag')
   await day.trigger('click')
   expect(wrapper.emitted('toggleDay')).toEqual([['2026-11-23', true]])
-  wrapper.unmount()
 })
 
 it('zeigt nummerierte Freistunden und trennt Unterrichtszeiten durch Pausen', () => {
@@ -87,7 +86,6 @@ it('zeigt nummerierte Freistunden und trennt Unterrichtszeiten durch Pausen', ()
   expect(
     wrapper.findAll('.week-grid__period').map((period) => period.text())
   ).toEqual(['1', '2', '3'])
-  wrapper.unmount()
 })
 
 it('bietet ohne Freigabe keine Ausfall-Schaltflächen an', () => {
@@ -106,5 +104,4 @@ it('bietet ohne Freigabe keine Ausfall-Schaltflächen an', () => {
   })
   expect(wrapper.find('button.week-grid__toggle').exists()).toBe(false)
   expect(wrapper.find('button.week-grid__day-toggle').exists()).toBe(false)
-  wrapper.unmount()
 })

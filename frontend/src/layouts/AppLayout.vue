@@ -5,8 +5,8 @@ import Button from 'primevue/button'
 
 import AttendanceAssistant from '@/components/AttendanceAssistant.vue'
 import PageError, { pageErrorTarget } from '@/components/PageError.vue'
-import { useAuthStore } from '@/stores/auth'
 import { clearNotice, notice } from '@/notice'
+import { useAuthStore } from '@/stores/auth'
 import { administrationNavItems, mainNavItems } from './navigation'
 
 const auth = useAuthStore()
@@ -33,6 +33,8 @@ const roleLabel = computed(() => {
 watch(
   () => route.path,
   async () => {
+    // Eine Erfolgsmeldung gehört zur Seite, auf der sie entstand
+    clearNotice()
     sidebarOpen.value = false
     await nextTick()
     if (!pageErrors.value?.contains(document.activeElement)) {
@@ -367,6 +369,12 @@ function handleSidebarKeydown(event: KeyboardEvent) {
   color: var(--muted);
   font-size: 0.75rem;
   font-weight: 650;
+}
+
+/* Der Hauptbereich erhält den Fokus nach einem Seitenwechsel nur, damit
+   Screenreader dort weiterlesen; ein Rahmen um die ganze Seite hilft nicht */
+.app-content:focus {
+  outline: none;
 }
 
 .app-content {

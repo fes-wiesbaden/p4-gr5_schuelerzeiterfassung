@@ -1,5 +1,4 @@
 <script setup lang="ts" generic="T extends { id: number }">
-import InputText from 'primevue/inputtext'
 import {
   computed,
   nextTick,
@@ -9,7 +8,9 @@ import {
   shallowRef,
   watch
 } from 'vue'
-import { changeData, loadData } from '@/api/client'
+import InputText from 'primevue/inputtext'
+
+import { changeData, errorText, loadData } from '@/api/client'
 import { searchableText, searchKey } from '@/api/students'
 import PageError from '@/components/PageError.vue'
 import { confirmAction } from '@/confirm'
@@ -240,14 +241,16 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', body?: unknown) {
     } catch {
       if (isCurrentLoad(source, version)) {
         error.value =
-          'Änderung gespeichert. Die Liste konnte nicht aktualisiert werden. Bitte erneut laden.'
+          'Änderung gespeichert. Die Liste konnte nicht aktualisiert werden. Lade sie erneut.'
         loadFailed.value = true
       }
     }
   } catch (failure) {
     if (isCurrentLoad(source, version)) {
-      error.value =
-        failure instanceof Error ? failure.message : 'Server nicht erreichbar.'
+      error.value = errorText(
+        failure,
+        'Die Änderung ist fehlgeschlagen. Prüfe die Verbindung.'
+      )
     }
   } finally {
     busy.value = false
@@ -300,7 +303,8 @@ onUnmounted(() =>
           selected ? label(selected) + ' bearbeiten' : entryName + ' anlegen'
         }}
       </legend>
-      <form @submit.prevent="save">
+      <!-- Meldet der Browser ein Feld, gehört die alte Serverfehlermeldung nicht daneben -->
+      <form @submit.prevent="save" @invalid.capture="error = ''">
         <slot name="form" :row="selected" />
         <div class="form-actions">
           <button
@@ -598,6 +602,8 @@ td {
   overflow-wrap: anywhere;
 }
 thead th {
+  /* Spaltenköpfe brechen nur zwischen zwei Wörtern um */
+  overflow-wrap: normal;
   background: var(--paper);
   font-size: 0.83rem;
   color: var(--muted);
@@ -608,6 +614,8 @@ tbody .entry-name {
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  /* Klassenkürzel und Summen nicht mitten im Wort trennen */
+  overflow-wrap: normal;
 }
 .actions {
   text-align: right;

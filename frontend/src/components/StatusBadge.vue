@@ -43,8 +43,8 @@ const props = defineProps<{ status: AttendanceStatus }>()
 
 .status-badge--success {
   color: #1a7a3d;
-  background: #e7f6ec;
-  border-color: #bfe8cc;
+  background: var(--success-soft);
+  border-color: var(--success-line);
 }
 
 .status-badge--danger {

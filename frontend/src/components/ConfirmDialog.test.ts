@@ -27,7 +27,6 @@ it('fragt über den eigenen Dialog nach und meldet die Entscheidung', async () =
   await confirm.trigger('click')
   expect(await accepted).toBe(true)
   expect(browserConfirm).not.toHaveBeenCalled()
-  wrapper.unmount()
 })
 
 it('nutzt ohne eingebundenen Dialog die Rückfrage des Browsers', async () => {

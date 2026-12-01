@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import InputText from 'primevue/inputtext'
 
-import { timePattern } from '@/dateTime'
+import { timeHint, timePattern } from '@/dateTime'
 
 defineProps<{ label: string; required?: boolean }>()
 const value = defineModel<string>({ default: '' })
@@ -27,7 +27,7 @@ function showError(event: Event) {
     class="german-time"
     :aria-label="label"
     :pattern="timePattern"
-    title="Uhrzeit im Format HH:MM eingeben."
+    :title="timeHint"
     placeholder="HH:MM"
     maxlength="5"
     :required="required"

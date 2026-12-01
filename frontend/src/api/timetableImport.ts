@@ -1,11 +1,12 @@
 import { ref, watch } from 'vue'
 
-import { todayInBerlin } from './attendance'
+import { todayInBerlin } from '@/dateTime'
 import {
   API_ERRORS,
-  apiErrorMessage,
+  expectOk,
   postForm,
   postJson,
+  problemText,
   readProblem
 } from './client'
 import type { SlotInput, Weekday } from './planning'
@@ -92,11 +93,11 @@ function persist(draft?: TimetableDraft) {
       )
     else sessionStorage.removeItem(storageKey)
   } catch {
-    // Ohne Sitzungsspeicher bleibt der Entwurf bis zum Neuladen erhalten.
+    // Ohne Sitzungsspeicher bleibt der Entwurf bis zum Neuladen erhalten
   }
 }
 
-// Ein Entwurf darf erst nach der serverseitigen Sitzungsprüfung angezeigt werden.
+// Ein Entwurf darf erst nach der serverseitigen Sitzungsprüfung angezeigt werden
 export function setTimetableDraftSession(session?: string) {
   if (session && session === draftSession) return
   draftSession = session
@@ -137,23 +138,15 @@ export async function readTimetableImage(
 ): Promise<TimetableDraft> {
   const form = new FormData()
   form.append('image', file)
-  let response: Response
-  try {
-    response = await postForm('/api/assistant/timetable-drafts', form, signal)
-  } catch (failure) {
-    if (signal?.aborted) throw failure
-    throw new Error('Das Bild konnte nicht hochgeladen werden.')
-  }
-  if (!response.ok) {
-    const { code } = await readProblem(response)
-    throw new Error(
-      apiErrorMessage(
-        code ?? (response.status === 413 ? 'TIMETABLE_IMAGE_TOO_LARGE' : ''),
-        'Der Stundenplan konnte nicht gelesen werden. Versuch es erneut.'
-      )
-    )
-  }
-  return (await response.json()) as TimetableDraft
+  const response = await postForm(
+    '/api/assistant/timetable-drafts',
+    form,
+    signal
+  )
+  // Eine zu große Datei kann schon vor dem Backend ohne Fehlercode scheitern
+  if (response.status === 413)
+    throw new Error(API_ERRORS.TIMETABLE_IMAGE_TOO_LARGE)
+  return (await expectOk(response)).json()
 }
 
 export class TimetableImportError extends Error {
@@ -177,9 +170,7 @@ const importErrors: Record<string, string> = {
   ROOM_ALREADY_ASSIGNED:
     'Ein Raum des neuen Plans ist in einem Unterrichtsblock der Klasse bereits durch eine andere Klasse belegt.',
   TIMETABLE_REUSE_NOT_ALLOWED:
-    'Der Stundenplan kollidiert mit der Planung einer anderen Klasse.',
-  TIMETABLE_DRAFT_SESSION_CHANGED:
-    'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.'
+    'Der Stundenplan kollidiert mit der Planung einer anderen Klasse.'
 }
 
 // Klasse des Imports: bestehende Klasse, neu anzulegende Klasse oder keine
@@ -220,13 +211,7 @@ export async function importTimetable(
     )
       setTimetableDraftSession()
     throw new TimetableImportError(
-      apiErrorMessage(
-        problem.code,
-        response.status === 403
-          ? 'Dafür fehlt dir die Berechtigung.'
-          : 'Der Stundenplan konnte nicht angelegt werden. Versuch es erneut.',
-        importErrors
-      ),
+      problemText(problem.code, response.status, importErrors),
       problem.slotIndex ?? null
     )
   }

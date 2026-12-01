@@ -17,7 +17,10 @@ function student(index: number, status: DailyStudent['status']): DailyStudent {
     unexcusedMinutes: 0,
     wasPresent: false,
     fullAbsence: null,
-    manualAbsenceMinutes: 0
+    manualAbsenceMinutes: 0,
+    excusedMinutes: 0,
+    canMarkAbsent: false,
+    birthDate: '2008-01-01'
   }
 }
 

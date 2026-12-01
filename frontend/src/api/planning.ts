@@ -1,12 +1,5 @@
-import {
-  apiErrorMessage,
-  deleteResource,
-  getJson,
-  loadData,
-  postJson,
-  putJson,
-  readProblem
-} from '@/api/client'
+import { formatTime } from '@/dateTime'
+import { deleteResource, expectOk, loadData, postJson, putJson } from './client'
 
 export type Weekday =
   'MONTAG' | 'DIENSTAG' | 'MITTWOCH' | 'DONNERSTAG' | 'FREITAG'
@@ -82,26 +75,8 @@ export interface PlanningOverview {
   teachers?: { id: number; name: string }[]
 }
 
-// Hinweistext zu einem Fehlercode aus der gemeinsamen Tabelle
-export function errorMessage(code: string | undefined): string {
-  return apiErrorMessage(
-    code,
-    'Die Aktion ist fehlgeschlagen. Bitte erneut versuchen.',
-    { NOT_FOUND: 'Der Datensatz wurde nicht gefunden.' }
-  )
-}
-
-// Wirft bei einer fehlgeschlagenen Antwort einen Fehler mit deutschem Hinweistext
-export async function expectOk(response: Response): Promise<Response> {
-  if (response.ok) return response
-  throw new Error(errorMessage((await readProblem(response)).code))
-}
-
-export async function loadOverview(
-  signal?: AbortSignal
-): Promise<PlanningOverview> {
-  const response = await expectOk(await getJson('/api/planning', signal))
-  return (await response.json()) as PlanningOverview
+export function loadOverview(signal?: AbortSignal) {
+  return loadData<PlanningOverview>('/api/planning', signal)
 }
 
 async function createdId(response: Response): Promise<number> {
@@ -203,8 +178,11 @@ export async function resetAccounts(
   return ((await response.json()) as { resetCount: number }).resetCount
 }
 
-export function formatTime(time: string): string {
-  return time.length === 8 && time.endsWith(':00') ? time.slice(0, 5) : time
+// Erfolgsmeldung zu resetAccounts für Planung und Klassenlotse
+export function accountsResetText(count: number): string {
+  return count === 1
+    ? '1 Fehlzeitenkonto zurückgesetzt.'
+    : `${count} Fehlzeitenkonten zurückgesetzt.`
 }
 
 export interface ScheduledLesson {

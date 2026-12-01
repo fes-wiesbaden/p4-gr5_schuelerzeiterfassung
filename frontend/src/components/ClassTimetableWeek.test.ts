@@ -99,7 +99,6 @@ it('trägt eine Stunde nach Rückfrage als Ausfall ein und nennt händische Fehl
   await wrapper.get('.class-week__header select').setValue('2')
   await flushPromises()
   expect(wrapper.find('.class-week__manual').exists()).toBe(false)
-  wrapper.unmount()
 })
 
 it('zeigt den Blockzeitraum und springt aus einer blockfreien Woche zum nächsten Block', async () => {
@@ -125,7 +124,6 @@ it('zeigt den Blockzeitraum und springt aus einer blockfreien Woche zum nächste
   expect(wrapper.text()).toContain('40. KW 2026')
   expect(wrapper.text()).not.toContain('kein Unterrichtsblock zugeordnet')
   expect(wrapper.get('table').text()).toContain('Unterricht')
-  wrapper.unmount()
 })
 
 it('bietet „Diese Woche“ am Wochenende nur außerhalb der aktuellen Kalenderwoche an', async () => {
@@ -158,5 +156,4 @@ it('bietet „Diese Woche“ am Wochenende nur außerhalb der aktuellen Kalender
   await flushPromises()
   expect(wrapper.text()).toContain('48. KW 2026')
   expect(currentWeekButton()).toBeUndefined()
-  wrapper.unmount()
 })

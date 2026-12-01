@@ -18,7 +18,7 @@ function announceSessionChange() {
   try {
     window.localStorage.setItem(staffSessionChangedKey, crypto.randomUUID())
   } catch {
-    // Die sitzungsgebundene Wiederherstellung funktioniert auch ohne Tab-Signal.
+    // Die sitzungsgebundene Wiederherstellung funktioniert auch ohne Tab-Signal
   }
 }
 
@@ -30,8 +30,7 @@ const LOGIN_FAILED =
 // deshalb gelingt der nächste Versuch. Die Zugangsdaten wurden nicht geprüft
 const LOGIN_TOKEN_EXPIRED =
   'Die Sicherheitsprüfung der Anmeldung ist abgelaufen. Bitte melde dich erneut an.'
-const SERVER_UNREACHABLE =
-  'Server nicht erreichbar. Bitte später erneut versuchen.'
+const SERVER_UNREACHABLE = 'Server nicht erreichbar. Versuch es später erneut.'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -98,7 +97,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await postJson('/api/logout', {})
       if (!response.ok && response.status !== 401) {
-        errorMessage.value = 'Abmeldung fehlgeschlagen. Bitte erneut versuchen.'
+        errorMessage.value = 'Abmeldung fehlgeschlagen. Versuch es erneut.'
         return false
       }
       clearSession()
@@ -109,7 +108,7 @@ export const useAuthStore = defineStore('auth', () => {
       return true
     } catch {
       errorMessage.value =
-        'Abmeldung nicht bestätigt: Server nicht erreichbar. Bitte erneut versuchen.'
+        'Abmeldung nicht bestätigt: Server nicht erreichbar. Versuch es erneut.'
       return false
     } finally {
       busy.value = false

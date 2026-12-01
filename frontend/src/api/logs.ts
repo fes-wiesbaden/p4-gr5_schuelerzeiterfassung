@@ -1,5 +1,4 @@
 import { loadData } from './client'
-import { BERLIN } from './attendance'
 
 export interface RawScanEntry {
   scanId: string
@@ -10,7 +9,10 @@ export interface RawScanEntry {
 
 export interface AuditEntry {
   id: number
+  // Zeitpunkt, ab dem die Änderung wirkt
   occurredAt: string
+  // Zeitpunkt, an dem die Änderung gebucht wurde
+  recordedAt: string
   eventType: AuditEventType
   student: string
   classCode: string
@@ -51,12 +53,4 @@ export function loadLogPage<T>(
     if (value !== '') query.set(key, String(value))
   }
   return loadData(`/api/logs/${kind}?${query}`)
-}
-
-export function formatDateTime(at: string): string {
-  return new Intl.DateTimeFormat('de-DE', {
-    timeZone: BERLIN,
-    dateStyle: 'medium',
-    timeStyle: 'medium'
-  }).format(new Date(at))
 }

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { ref } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
-import { changeData } from '@/api/client'
+
+import { changeData, errorText } from '@/api/client'
+import PageError from '@/components/PageError.vue'
 import { confirmAction } from '@/confirm'
 import { showNotice } from '@/notice'
 
@@ -35,12 +36,17 @@ async function updateCard(remove: boolean) {
       remove ? undefined : { uid: uid.value }
     )
     uid.value = ''
-    showNotice(remove ? 'Karte entfernt.' : 'Karte gespeichert.')
+    // Ob vorher eine Karte zugeordnet war, meldet das Backend nicht
+    showNotice(
+      remove
+        ? 'Dem Schüler ist jetzt keine Karte mehr zugeordnet.'
+        : 'Karte gespeichert.'
+    )
   } catch (failure) {
-    error.value =
-      failure instanceof TypeError
-        ? 'Die Karte konnte nicht geändert werden. Prüfe die Verbindung.'
-        : (failure as Error).message
+    error.value = errorText(
+      failure,
+      'Die Karte konnte nicht geändert werden. Prüfe die Verbindung.'
+    )
   } finally {
     saving.value = false
   }
@@ -66,7 +72,10 @@ async function updateCard(remove: boolean) {
         required
         :disabled="saving"
       />
-      <small id="card-format">8, 14 oder 20 Hexzeichen (A–F, 0–9).</small>
+      <small id="card-format">
+        8, 14 oder 20 Hexzeichen (A–F, 0–9). Eine bereits zugeordnete Karte wird
+        ersetzt.
+      </small>
       <div class="card-actions">
         <Button
           type="submit"

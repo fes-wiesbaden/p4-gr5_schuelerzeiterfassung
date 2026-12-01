@@ -57,7 +57,6 @@ it('fragt bei unbekannter Klasse nach, ob sie mit angelegt werden soll', async (
       }
     ]
   ])
-  wrapper.unmount()
 })
 
 it('fragt bei vorhandener Klasse direkt nach dem Zeitraum', async () => {
@@ -83,5 +82,4 @@ it('fragt bei vorhandener Klasse direkt nach dem Zeitraum', async () => {
       }
     ]
   ])
-  wrapper.unmount()
 })

@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { onMounted, ref } from 'vue'
-import AppDataTable, { type DataTableColumn } from './AppDataTable.vue'
+
 import { loadData } from '@/api/client'
+import AppDataTable, {
+  type DataTableColumn
+} from '@/components/AppDataTable.vue'
+import PageError from '@/components/PageError.vue'
+
 type Assignment = {
   studentId: number
   studentName: string

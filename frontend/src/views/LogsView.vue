@@ -12,24 +12,27 @@ import TabPanel from 'primevue/tabpanel'
 import TabPanels from 'primevue/tabpanels'
 import Tabs from 'primevue/tabs'
 
-import LogFilterForm from '@/components/LogFilterForm.vue'
-import { berlinInstant, statusLabel, todayInBerlin } from '@/api/attendance'
+import { statusLabel } from '@/api/attendance'
 import {
   EVENT_LABELS,
-  formatDateTime,
   loadLogPage,
   type AuditEntry,
   type RawScanEntry
 } from '@/api/logs'
-import { toCalendarDate, toIsoDate } from '@/dateTime'
+import LogFilterForm from '@/components/LogFilterForm.vue'
+import {
+  addDays,
+  berlinInstant,
+  formatDateTime,
+  todayInBerlin
+} from '@/dateTime'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const PAGE_SIZE = 25
 const today = todayInBerlin()
 // Voreingestellt sind die letzten sieben Berliner Tage einschließlich heute
-const firstDay = toCalendarDate(today)!
-firstDay.setDate(firstDay.getDate() - 6)
+const firstDay = addDays(today, -6)
 
 const EVENT_OPTIONS = [
   { label: 'Alle', value: '' },
@@ -50,7 +53,7 @@ function utcInstant(local: string, addMinutes = 0): string {
 // halb ausgefüllte Eingabefelder
 function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
   const input = reactive({
-    from: `${toIsoDate(firstDay)}T00:00`,
+    from: `${firstDay}T00:00`,
     to: `${today}T23:59`,
     search: '',
     eventType: ''
@@ -88,7 +91,7 @@ function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
       })
       if (request !== latest) return
       state.total = page.total
-      // Durch die automatische Löschung kann die angeforderte Seite entfallen.
+      // Durch die automatische Löschung kann die angeforderte Seite entfallen
       if (state.first > 0 && state.first >= page.total) {
         state.first =
           Math.max(0, Math.ceil(page.total / PAGE_SIZE) - 1) * PAGE_SIZE
@@ -110,7 +113,7 @@ function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
       !input.to ||
       input.from.slice(0, 16) > input.to.slice(0, 16)
     ) {
-      state.rangeError = 'Bitte einen gültigen Zeitraum wählen.'
+      state.rangeError = 'Wähle einen gültigen Zeitraum.'
       return
     }
     state.rangeError = ''
@@ -178,12 +181,12 @@ function signed(value: number): string {
   <section class="logs">
     <h1>Logs</h1>
 
-    <Tabs class="logs__tabs" value="raw-scans" @update:value="openTab">
+    <Tabs class="page-tabs" value="raw-scans" @update:value="openTab">
       <TabList>
         <Tab value="raw-scans">RawScans</Tab>
         <Tab v-if="auth.isAdmin" value="audits">Audit-Logs</Tab>
       </TabList>
-      <TabPanels class="logs__panels">
+      <TabPanels>
         <TabPanel value="raw-scans">
           <article class="logs__card">
             <LogFilterForm
@@ -256,6 +259,7 @@ function signed(value: number): string {
                   :options="EVENT_OPTIONS"
                   option-label="label"
                   option-value="value"
+                  placeholder="Alle"
                 />
               </label>
             </LogFilterForm>
@@ -282,9 +286,14 @@ function signed(value: number): string {
               @sort="audits.onSort"
             >
               <template #empty>Keine Einträge im gewählten Zeitraum.</template>
-              <Column field="occurredAt" header="Zeitpunkt" sortable>
+              <Column field="occurredAt" header="Wirkt ab" sortable>
                 <template #body="{ data }">
                   {{ formatDateTime(data.occurredAt) }}
+                </template>
+              </Column>
+              <Column field="recordedAt" header="Gebucht am" sortable>
+                <template #body="{ data }">
+                  {{ formatDateTime(data.recordedAt) }}
                 </template>
               </Column>
               <Column field="eventType" header="Ereignis" sortable>
@@ -330,25 +339,6 @@ function signed(value: number): string {
   margin: 0;
 }
 
-.logs__tabs {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-  --p-tabs-tablist-background: transparent;
-  --p-tabs-tablist-border-color: var(--line);
-  --p-tabs-tab-padding: 0.75rem clamp(0.375rem, 2vw, 1.25rem);
-}
-
-.logs__tabs :deep(.p-tab) {
-  min-height: 44px;
-}
-
-.logs__panels {
-  min-width: 0;
-  --p-tabs-tabpanel-background: transparent;
-  --p-tabs-tabpanel-padding: 0;
-}
-
 .logs__card {
   display: flex;
   flex-direction: column;
@@ -362,6 +352,6 @@ function signed(value: number): string {
 
 .logs__error {
   margin: 0;
-  color: var(--danger);
+  color: #b42318;
 }
 </style>

@@ -1,6 +1,7 @@
 import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
-import { routeLocationKey } from 'vue-router'
+import { reactive } from 'vue'
+import { routeLocationKey, routerKey } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import LiveAttendanceView from './LiveAttendanceView.vue'
@@ -21,13 +22,6 @@ const day = [
   }
 ]
 
-function respond(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' }
-  })
-}
-
 function attendanceCalls(fetchMock: ReturnType<typeof vi.fn>) {
   return fetchMock.mock.calls
     .map(([url]) => url as string)
@@ -36,16 +30,28 @@ function attendanceCalls(fetchMock: ReturnType<typeof vi.fn>) {
 
 describe('LiveAttendanceView', () => {
   const fetchMock = vi.fn()
+  const replace = vi.fn()
+  // Eine Adresse, die sich wie bei einem Link aus Klassenlotse ändern lässt
+  const route = reactive({ query: {} as Record<string, string> })
+  const global = {
+    plugins: [PrimeVue],
+    provide: {
+      [routeLocationKey as symbol]: route,
+      [routerKey as symbol]: { replace }
+    },
+    stubs: { RouterLink: RouterLinkStub }
+  }
 
   beforeEach(() => {
+    route.query = {}
     vi.useFakeTimers()
     // 08:00 Berliner Sommerzeit
     vi.setSystemTime(new Date('2026-09-14T06:00:00Z'))
     vi.stubGlobal('fetch', fetchMock)
     serve((_, options) =>
       options?.method === 'POST'
-        ? respond(200, { changed: true })
-        : respond(200, day)
+        ? Response.json({ changed: true })
+        : Response.json(day)
     )
   })
 
@@ -64,21 +70,15 @@ describe('LiveAttendanceView', () => {
   ) {
     fetchMock.mockImplementation(async (url: string, options?: RequestInit) =>
       url === '/api/classes'
-        ? respond(200, classes)
+        ? Response.json(classes)
         : url === '/api/attendance/current-class'
-          ? respond(200, current)
+          ? Response.json(current)
           : answer(url, options)
     )
   }
 
   async function mountView() {
-    const wrapper = mount(LiveAttendanceView, {
-      global: {
-        plugins: [PrimeVue],
-        provide: { [routeLocationKey as symbol]: { query: {} } },
-        stubs: { RouterLink: RouterLinkStub }
-      }
-    })
+    const wrapper = mount(LiveAttendanceView, { global })
     await flushPromises()
     return wrapper
   }
@@ -104,7 +104,7 @@ describe('LiveAttendanceView', () => {
   })
 
   it('fällt ohne laufenden Unterricht auf die erste Klasse zurück', async () => {
-    serve(() => respond(200, day), {
+    serve(() => Response.json(day), {
       classId: null,
       serverTime: '2026-09-14T06:00:00Z'
     })
@@ -131,7 +131,7 @@ describe('LiveAttendanceView', () => {
   it('übernimmt beim Polling neuen Status und aktuelle Uhrzeit in unbearbeitete Eingaben', async () => {
     const wrapper = await mountView()
     fetchMock.mockImplementation(async () =>
-      respond(200, [{ ...day[0], status: 'ANWESEND' }])
+      Response.json([{ ...day[0], status: 'ANWESEND' }])
     )
 
     // Eine einzige Abfragerunde um 08:30 statt 60 Runden: schnell und eindeutig
@@ -162,12 +162,12 @@ describe('LiveAttendanceView', () => {
         wasPresent: true,
         canMarkAbsent: true
       }
-      serve(() => respond(200, [present]))
+      serve(() => Response.json([present]))
       const wrapper = await mountView()
       const select = wrapper.find('form.correction select')
       await select.setValue('ABWESEND')
       fetchMock.mockImplementation(async () =>
-        respond(200, [{ ...present, canMarkAbsent }])
+        Response.json([{ ...present, canMarkAbsent }])
       )
 
       await vi.advanceTimersByTimeAsync(30_000)
@@ -183,7 +183,7 @@ describe('LiveAttendanceView', () => {
     fetchMock.mockImplementation(async (url: string) =>
       url.includes('/attendance?date=2026-09-13')
         ? new Promise<Response>((resolve) => (answerPreviousDay = resolve))
-        : respond(200, day)
+        : Response.json(day)
     )
     const button = (label: string) =>
       wrapper.get(`button[aria-label="${label}"]`)
@@ -191,7 +191,7 @@ describe('LiveAttendanceView', () => {
     await button('Vorheriger Tag').trigger('click')
     await button('Nächster Tag').trigger('click')
     await flushPromises()
-    answerPreviousDay(respond(200, [{ ...day[0], lastName: 'Vortag' }]))
+    answerPreviousDay(Response.json([{ ...day[0], lastName: 'Vortag' }]))
     await flushPromises()
 
     expect(attendanceCalls(fetchMock)).toEqual([
@@ -203,6 +203,11 @@ describe('LiveAttendanceView', () => {
       query: { datum: '2026-09-14' }
     })
     expect(wrapper.text()).not.toContain('Vortag')
+    // Nur ein früherer Tag steht in der Adresse, heute bleibt ohne Datum
+    expect(replace).toHaveBeenCalledWith({
+      query: { klasse: '2', datum: '2026-09-13' }
+    })
+    expect(replace).toHaveBeenLastCalledWith({ query: { klasse: '2' } })
   })
 
   it.each([
@@ -223,7 +228,7 @@ describe('LiveAttendanceView', () => {
   it('richtet Tag und vorbelegte Uhrzeit an der Serverzeit statt an der Browseruhr aus', async () => {
     // Browseruhr geht 30 Minuten vor und steht schon auf dem Folgetag
     vi.setSystemTime(new Date('2026-09-14T22:20:00Z'))
-    serve(() => respond(200, day), {
+    serve(() => Response.json(day), {
       classId: 2,
       serverTime: '2026-09-14T21:50:00Z'
     })
@@ -238,7 +243,9 @@ describe('LiveAttendanceView', () => {
   })
 
   it('versucht das fehlgeschlagene Laden der Klassen beim nächsten Takt erneut', async () => {
-    fetchMock.mockImplementationOnce(async () => respond(500, {}))
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({}, { status: 500 })
+    )
     const wrapper = await mountView()
     expect(wrapper.get('[role="alert"]').text()).toContain(
       'Klassen konnten nicht geladen werden'
@@ -255,8 +262,8 @@ describe('LiveAttendanceView', () => {
   it('behält das Änderungsformular, wenn das Neuladen nach einer Änderung scheitert', async () => {
     const wrapper = await mountView()
     fetchMock
-      .mockImplementationOnce(async () => respond(200, { changed: true }))
-      .mockImplementationOnce(async () => respond(500, {}))
+      .mockImplementationOnce(async () => Response.json({ changed: true }))
+      .mockImplementationOnce(async () => Response.json({}, { status: 500 }))
 
     await wrapper.find('form.correction').trigger('submit')
     await flushPromises()
@@ -269,16 +276,10 @@ describe('LiveAttendanceView', () => {
     fetchMock.mockImplementationOnce(
       () => new Promise<Response>((resolve) => (finishClasses = resolve))
     )
-    const wrapper = mount(LiveAttendanceView, {
-      global: {
-        plugins: [PrimeVue],
-        provide: { [routeLocationKey as symbol]: { query: {} } },
-        stubs: { RouterLink: RouterLinkStub }
-      }
-    })
+    const wrapper = mount(LiveAttendanceView, { global })
 
     wrapper.unmount()
-    finishClasses(respond(200, classes))
+    finishClasses(Response.json(classes))
     await flushPromises()
     const calls = fetchMock.mock.calls.length
     await vi.advanceTimersByTimeAsync(90_000)
@@ -296,6 +297,36 @@ describe('LiveAttendanceView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Prüfe die Verbindung')
+  })
+
+  it('meldet ein gescheitertes Neuladen nach der Statusänderung als gespeichert', async () => {
+    const wrapper = await mountView()
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? Response.json({ changed: true })
+        : new Response(null, { status: 500 })
+    )
+
+    await wrapper.find('form.correction').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toBe(
+      'Gespeichert. Anwesenheit konnte nicht geladen werden. Versuch es über „Aktualisieren“ erneut.'
+    )
+  })
+
+  it('folgt einem Link von Klassenlotse auf eine andere Klasse und einen früheren Tag', async () => {
+    const wrapper = await mountView()
+
+    route.query = { klasse: '1', datum: '2026-09-13' }
+    await flushPromises()
+
+    expect(attendanceCalls(fetchMock).at(-1)).toBe(
+      '/api/classes/1/attendance?date=2026-09-13'
+    )
+    expect(
+      (wrapper.find('.class-filter select').element as HTMLSelectElement).value
+    ).toBe('1')
   })
 
   it('lädt bei manuellem Aktualisieren sofort neu', async () => {
@@ -325,8 +356,8 @@ describe('LiveAttendanceView', () => {
     const wrapper = await mountView()
     fetchMock.mockImplementation(async (_: string, options: RequestInit) =>
       options?.method === 'POST'
-        ? respond(200, { changed: true })
-        : respond(200, [
+        ? Response.json({ changed: true })
+        : Response.json([
             { ...day[0], status: 'ENTSCHULDIGT', unexcusedMinutes: 15 }
           ])
     )
@@ -358,7 +389,7 @@ describe('LiveAttendanceView', () => {
   it('meldet eine Statusänderung ohne Wirkung nicht als gespeichert', async () => {
     const wrapper = await mountView()
     fetchMock.mockImplementationOnce(async () =>
-      respond(200, { changed: false })
+      Response.json({ changed: false })
     )
 
     await wrapper.find('form.correction').trigger('submit')
@@ -381,7 +412,9 @@ describe('LiveAttendanceView', () => {
 
   it('behält bei gescheitertem Abruf nach Mitternacht den Vortag samt Änderungsformular und meldet den Fehler', async () => {
     const wrapper = await mountView()
-    fetchMock.mockImplementationOnce(async () => respond(500, {}))
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({}, { status: 500 })
+    )
 
     vi.setSystemTime(new Date('2026-09-14T22:00:30Z'))
     await vi.advanceTimersByTimeAsync(30_000)
@@ -404,7 +437,10 @@ describe('LiveAttendanceView', () => {
   it('zeigt eine abgelehnte Statusänderung verständlich an', async () => {
     const wrapper = await mountView()
     fetchMock.mockImplementationOnce(async () =>
-      respond(409, { code: 'ATTENDANCE_DAY_LOCKED_OR_UNPLANNED' })
+      Response.json(
+        { code: 'ATTENDANCE_DAY_LOCKED_OR_UNPLANNED' },
+        { status: 409 }
+      )
     )
 
     await wrapper.find('form.correction').trigger('submit')

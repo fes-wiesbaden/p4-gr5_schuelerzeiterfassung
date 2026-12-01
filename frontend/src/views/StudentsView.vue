@@ -1,24 +1,21 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
+import { loadClasses, type SchoolClass } from '@/api/attendance'
+import { loadData } from '@/api/client'
+import { formatAbsenceTotals, personLabel, type Student } from '@/api/students'
 import MasterDataList from '@/components/MasterDataList.vue'
+import PageError from '@/components/PageError.vue'
 import StudentFormFields from '@/components/StudentFormFields.vue'
 import StudentRfidAssignments from '@/components/StudentRfidAssignments.vue'
-import { loadData } from '@/api/client'
-import {
-  formatAbsenceTotals,
-  personLabel,
-  type Student,
-  type StudentClass
-} from '@/api/students'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ classId?: number }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const classes = ref<StudentClass[]>([])
+const classes = ref<SchoolClass[]>([])
 const staffId = ref<number>()
 const error = ref('')
 const loading = ref(true)
@@ -28,7 +25,7 @@ const selection = computed({
       (entry) =>
         String(entry.id) === (props.classId?.toString() ?? route.query.klasse)
     ),
-  set: (entry: StudentClass | undefined) => {
+  set: (entry: SchoolClass | undefined) => {
     void router.replace({
       name: 'schueler',
       query: entry ? { klasse: entry.id } : {}
@@ -121,7 +118,7 @@ const profileContext = computed(() =>
 onMounted(async () => {
   try {
     const [available, currentStaffId] = await Promise.all([
-      loadData<StudentClass[]>('/api/classes'),
+      loadClasses(),
       loadData<number>('/api/staff-id')
     ])
     classes.value = available
@@ -135,7 +132,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <RouterLink v-if="classPage" class="back" :to="{ name: 'klassen' }">
+  <RouterLink v-if="classPage" class="back-link" :to="{ name: 'klassen' }">
     <i class="pi pi-arrow-left" aria-hidden="true" /> Zur Klassenliste
   </RouterLink>
   <h1 v-if="loading || error || (classPage && !selection)">{{ title }}</h1>
@@ -207,12 +204,11 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-a {
+a:not(.back-link) {
   color: var(--accent);
 }
 
-.back {
-  display: inline-block;
+.back-link {
   margin-bottom: 1rem;
 }
 

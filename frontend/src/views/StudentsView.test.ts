@@ -73,40 +73,36 @@ it('legt aus der Gesamtübersicht einen Schüler in einer verwaltbaren Klasse an
   const fetchMock = stubFetch()
   const wrapper = await mountAsTeacher()
 
-  try {
-    expect(wrapper.text()).toContain(
-      'in deiner eigenen Klasse anlegen (Eigene Klasse).'
-    )
-    await wrapper.get('.list-heading button').trigger('click')
-    expect(wrapper.get('form select').text()).toContain('Eigene Klasse')
-    expect(wrapper.get('form select').text()).not.toContain(
-      'Unterrichtete Klasse'
-    )
-    expect(wrapper.get('button[type="submit"]').attributes()).toHaveProperty(
-      'disabled'
-    )
-    await wrapper.get('form select').setValue('1')
-    await wrapper.get('input[name="firstName"]').setValue('Mika')
-    await wrapper.get('input[name="lastName"]').setValue('Beispiel')
-    const birthday = wrapper.get('input[placeholder="TT.MM.JJJJ"]')
-    await birthday.setValue('14.07.2010')
-    await birthday.trigger('blur')
-    await wrapper.get('form').trigger('submit')
-    await flushPromises()
+  expect(wrapper.text()).toContain(
+    'in deiner eigenen Klasse anlegen (Eigene Klasse).'
+  )
+  await wrapper.get('.list-heading button').trigger('click')
+  expect(wrapper.get('form select').text()).toContain('Eigene Klasse')
+  expect(wrapper.get('form select').text()).not.toContain(
+    'Unterrichtete Klasse'
+  )
+  expect(wrapper.get('button[type="submit"]').attributes()).toHaveProperty(
+    'disabled'
+  )
+  await wrapper.get('form select').setValue('1')
+  await wrapper.get('input[name="firstName"]').setValue('Mika')
+  await wrapper.get('input[name="lastName"]').setValue('Beispiel')
+  const birthday = wrapper.get('input[placeholder="TT.MM.JJJJ"]')
+  await birthday.setValue('14.07.2010')
+  await birthday.trigger('blur')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
 
-    const post = fetchMock.mock.calls.find(
-      ([, request]) => request?.method === 'POST'
-    )
-    expect(post?.[0]).toBe('/api/classes/1/students')
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({
-      firstName: 'Mika',
-      lastName: 'Beispiel',
-      birthDate: '2010-07-14'
-    })
-    expect(fetchMock.mock.lastCall?.[0]).toBe('/api/students')
-  } finally {
-    wrapper.unmount()
-  }
+  const post = fetchMock.mock.calls.find(
+    ([, request]) => request?.method === 'POST'
+  )
+  expect(post?.[0]).toBe('/api/classes/1/students')
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({
+    firstName: 'Mika',
+    lastName: 'Beispiel',
+    birthDate: '2010-07-14'
+  })
+  expect(fetchMock.mock.lastCall?.[0]).toBe('/api/students')
 })
 
 it('sortiert nach unentschuldigten Fehlzeiten erst nach Tagen und findet Umlaute in Umschreibung', async () => {
@@ -125,16 +121,12 @@ it('sortiert nach unentschuldigten Fehlzeiten erst nach Tagen und findet Umlaute
   const wrapper = await mountAsTeacher()
   const names = () => wrapper.findAll('tbody th').map((cell) => cell.text())
 
-  try {
-    await wrapper
-      .findAll('th button.sort')
-      .find((button) => button.text().includes('Unentschuldigt'))!
-      .trigger('click')
-    expect(names()).toEqual(['Krüger, Kim', 'Adler, Kim', 'Berg, Kim'])
+  await wrapper
+    .findAll('th button.sort')
+    .find((button) => button.text().includes('Unentschuldigt'))!
+    .trigger('click')
+  expect(names()).toEqual(['Krüger, Kim', 'Adler, Kim', 'Berg, Kim'])
 
-    await wrapper.get('input[type="search"]').setValue('Krueger')
-    expect(names()).toEqual(['Krüger, Kim'])
-  } finally {
-    wrapper.unmount()
-  }
+  await wrapper.get('input[type="search"]').setValue('Krueger')
+  expect(names()).toEqual(['Krüger, Kim'])
 })

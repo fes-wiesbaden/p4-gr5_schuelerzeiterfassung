@@ -140,7 +140,7 @@ const router = createRouter({
   ]
 })
 
-// Anmeldung und Abmeldung in einem anderen Tab wechseln das gemeinsame Cookie.
+// Anmeldung und Abmeldung in einem anderen Tab wechseln das gemeinsame Cookie
 window.addEventListener('storage', (event) => {
   if (event.key === staffSessionChangedKey) window.location.reload()
 })

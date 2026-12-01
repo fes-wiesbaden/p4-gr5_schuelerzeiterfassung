@@ -1,3 +1,53 @@
+// Gemeinsame Helfer für Datum und Uhrzeit. Die Schule rechnet immer in
+// Berliner Zeit, unabhängig von der Zeitzone des Browsers
+
+const BERLIN = 'Europe/Berlin'
+
+// Liefert den Berliner Kalendertag als YYYY-MM-DD
+export function berlinDate(at: Date): string {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: BERLIN }).format(at)
+}
+
+export function todayInBerlin(): string {
+  return berlinDate(new Date())
+}
+
+// Liefert die Berliner Uhrzeit als HH:MM
+export function berlinTime(at: Date): string {
+  return new Intl.DateTimeFormat('de-DE', {
+    timeZone: BERLIN,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  }).format(at)
+}
+
+// Wandelt Berliner Datum und Uhrzeit unabhängig von der Zeitzone des Browsers
+// in einen sekundengenauen UTC-Zeitpunkt um
+// Vereinfachung: Der Offset wird zur als UTC gelesenen Uhrzeit bestimmt. In der
+// Stunde der nächtlichen Zeitumstellung kann er um eine Stunde abweichen; das
+// genügt, weil dann kein Unterricht stattfindet
+export function berlinInstant(date: string, time: string): string {
+  const local = `${date}T${time.length === 5 ? time + ':00' : time}`
+  const offset = new Intl.DateTimeFormat('en-US', {
+    timeZone: BERLIN,
+    timeZoneName: 'longOffset'
+  })
+    .formatToParts(new Date(`${local}Z`))
+    .find((part) => part.type === 'timeZoneName')!
+    .value.replace('GMT', '')
+  return new Date(`${local}${offset}`).toISOString()
+}
+
+// Zeitpunkt aus dem Backend als Berliner Datum mit Uhrzeit, etwa in den Logs
+export function formatDateTime(at: string): string {
+  return new Intl.DateTimeFormat('de-DE', {
+    timeZone: BERLIN,
+    dateStyle: 'medium',
+    timeStyle: 'medium'
+  }).format(new Date(at))
+}
+
 export const timePattern = '(?:[01][0-9]|2[0-3]):[0-5][0-9]'
 
 // Gemeinsame Hinweise für Datums- und Zeitfelder

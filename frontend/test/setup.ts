@@ -1,4 +1,11 @@
-// JSDOM stellt die im Kalender verwendeten Media Queries nicht bereit.
+import { enableAutoUnmount } from '@vue/test-utils'
+import { afterEach } from 'vitest'
+
+// Jede gemountete Komponente wird nach ihrem Test entfernt, auch wenn er
+// vorher scheitert. So bleiben keine Fenster-Listener für Folgetests aktiv
+enableAutoUnmount(afterEach)
+
+// JSDOM stellt die im Kalender verwendeten Media Queries nicht bereit
 Object.defineProperty(globalThis, 'matchMedia', {
   configurable: true,
   value: (media: string) => ({

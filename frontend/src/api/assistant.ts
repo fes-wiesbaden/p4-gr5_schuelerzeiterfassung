@@ -1,5 +1,5 @@
 import type { CommandHint } from './assistantCommands'
-import { apiErrorMessage, loadData, postJson, readProblem } from './client'
+import { expectOk, loadData, postJson } from './client'
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string }
 
@@ -55,16 +55,7 @@ export type Excusal = {
 const assistantPath = '/api/assistant'
 const notFound = {
   NOT_FOUND:
-    'Die ausgewählte Klasse oder Schüler/in ist nicht mehr verfügbar. Wähle neu aus.'
-}
-
-export class AssistantRequestError extends Error {
-  constructor(
-    message: string,
-    public readonly status: number
-  ) {
-    super(message)
-  }
+    'Die ausgewählte Klasse oder der Schüler ist nicht mehr verfügbar. Wähle neu aus.'
 }
 
 // Standardtext, falls das Modell keinen Antworttext liefert
@@ -78,22 +69,10 @@ export const emptyDraftText =
 async function submit<T>(
   suffix: string,
   data: unknown,
-  fallback: string,
   signal?: AbortSignal
 ): Promise<T> {
-  const response = await postJson(assistantPath + suffix, data, signal).catch(
-    (failure) => {
-      throw signal?.aborted ? failure : new Error(fallback)
-    }
-  )
-  if (!response.ok) {
-    const { code } = await readProblem(response)
-    throw new AssistantRequestError(
-      apiErrorMessage(code, fallback, notFound),
-      response.status
-    )
-  }
-  return response.json()
+  const response = await postJson(assistantPath + suffix, data, signal)
+  return (await expectOk(response, notFound)).json()
 }
 
 export function assistantAvailability() {
@@ -109,23 +88,17 @@ export function sendChat(
     '/messages',
     // Leere Einträge lehnt das Backend ab, deshalb gehen sie nie in die Anfrage
     { messages: messages.filter(({ content }) => content.trim()), page },
-    'Die Frage konnte nicht gesendet werden.',
     signal
   )
 }
 
 export function previewExcusal(excusal: Excusal) {
-  return submit<ExcusalPreview>(
-    '/excusals/preview',
-    excusal,
-    'Die Vorschau konnte nicht berechnet werden.'
-  )
+  return submit<ExcusalPreview>('/excusals/preview', excusal)
 }
 
 export function confirmExcusal(id: string) {
   return submit<ExcusalImpact>(
     `/excusals/${encodeURIComponent(id)}/confirm`,
-    {},
-    'Die Buchung konnte nicht bestätigt werden.'
+    {}
   )
 }

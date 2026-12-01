@@ -1,10 +1,17 @@
 import type { RouteLocationRaw } from 'vue-router'
 
-import { formatDate, formatTime } from '@/dateTime'
-import { berlinInstant, STATUS_LABELS, type DailyStudent } from './attendance'
+import { berlinInstant, formatDate, formatTime } from '@/dateTime'
+import {
+  loadClassAttendance,
+  loadClasses,
+  STATUS_LABELS,
+  type DailyStudent,
+  type SchoolClass
+} from './attendance'
 import { loadAttendanceWeek } from './attendanceHistory'
 import { changeData, loadData } from './client'
 import {
+  accountsResetText,
   addBlock,
   addSlot,
   assignBlock,
@@ -27,9 +34,7 @@ import {
   formatAbsenceTotals,
   normalizeName,
   personLabel,
-  studentLabel,
-  type Student,
-  type StudentClass
+  type Student
 } from './students'
 
 export type CommandHint = { key: string; fields: Record<string, string | null> }
@@ -38,7 +43,6 @@ export type CommandResult = {
   link?: { label: string; to: RouteLocationRaw }
 }
 export type Values = Record<string, string>
-type ClassRecord = StudentClass & { blockPlanId: number; timetableId: number }
 type NamedOption = { id: number; name: string }
 type Teacher = {
   id: number
@@ -54,12 +58,14 @@ export type Field = {
   kind: 'text' | 'date' | 'time' | 'number' | 'secret' | 'choice'
   options?: (context: CommandContext, values: Values) => Choice[]
   length?: number
+  // Mindestlänge, etwa für das Startpasswort
+  minLength?: number
   // Darf leer bleiben, etwa der Vorname einer Lehrkraft
   optional?: boolean
 }
 export type Choice = { value: string; label: string; aliases?: string[] }
 export type CommandContext = {
-  classes: ClassRecord[]
+  classes: SchoolClass[]
   students: Student[]
   staffId: number | null
   plans: NamedOption[]
@@ -116,13 +122,13 @@ const cls = (managed = false) =>
       .filter((c) => !managed || ctx.admin || c.classTeacherId === ctx.staffId)
       .map((c) => ({ value: String(c.id), label: c.classCode }))
   )
-const student = choice('studentName', 'Schüler oder Schülerin', (ctx, values) =>
+const student = choice('studentName', 'Schüler', (ctx, values) =>
   ctx.students
     .filter((item) => item.classId === Number(values.classCode))
     .map((item) => ({
       value: String(item.id),
-      label: `${studentLabel(item)} · ${formatDate(item.birthDate)}`,
-      aliases: [studentLabel(item), `${item.firstName} ${item.lastName}`]
+      label: `${personLabel(item)} · ${formatDate(item.birthDate)}`,
+      aliases: [personLabel(item), `${item.firstName} ${item.lastName}`]
     }))
 )
 const names = [text('firstName', 'Vorname'), text('lastName', 'Nachname')]
@@ -339,9 +345,7 @@ export const commands: Record<string, Definition> = {
     needs: ['classes'],
     read: true,
     run: async (v, ctx) => {
-      const records = await loadData<DailyStudent[]>(
-        `${classPath(v)}/attendance?date=${encodeURIComponent(v.date!)}`
-      )
+      const records = await loadClassAttendance(Number(v.classCode), v.date!)
       return {
         text: `${currentClass(v, ctx).classCode} · ${formatDate(v.date!)}\n${attendanceSummary(records)}`,
         link: {
@@ -573,7 +577,12 @@ export const commands: Record<string, Definition> = {
     note: 'Die Fehlzeitenkonten aller Schüler dieser Klasse werden zurückgesetzt.',
     run: async (v, ctx) =>
       result(
-        `${await resetAccounts(Number(v.classCode), currentClass(v, ctx).blockPlanId)} Fehlzeitenkonten zurückgesetzt.`
+        accountsResetText(
+          await resetAccounts(
+            Number(v.classCode),
+            currentClass(v, ctx).blockPlanId
+          )
+        )
       )
   },
   create_timetable: {
@@ -692,7 +701,13 @@ export const commands: Record<string, Definition> = {
     fields: [
       ...teacherNames,
       text('username', 'Benutzername'),
-      { key: 'password', label: 'Startpasswort', kind: 'secret', length: 72 }
+      {
+        key: 'password',
+        label: 'Startpasswort (mindestens 8 Zeichen)',
+        kind: 'secret',
+        length: 72,
+        minLength: 8
+      }
     ],
     needs: [],
     run: (v) =>
@@ -788,9 +803,7 @@ export async function loadCommandContext(
   const needs = new Set(definition.needs)
   const [classes, students, staffId, options, planning, rooms, teachers] =
     await Promise.all([
-      needs.has('classes')
-        ? loadData<ClassRecord[]>('/api/classes', signal)
-        : [],
+      needs.has('classes') ? loadClasses(signal) : [],
       needs.has('students') ? loadData<Student[]>('/api/students', signal) : [],
       needs.has('staff') && !admin
         ? loadData<number>('/api/staff-id', signal)
@@ -836,7 +849,7 @@ export function fillCommand(
   ctx: CommandContext
 ) {
   const values: Values = {}
-  // Eindeutige Personen können anhand des Namens ihrer zugänglichen Klasse zugeordnet werden.
+  // Eindeutige Personen können anhand des Namens ihrer zugänglichen Klasse zugeordnet werden
   if (!hint.classCode && hint.studentName) {
     const classId = classOfNamedStudent(ctx.students, hint.studentName)
     const found = ctx.classes.find((c) => c.id === classId)
