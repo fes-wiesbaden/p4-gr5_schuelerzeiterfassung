@@ -48,14 +48,15 @@ Kopiere `.env.example` nur bei der ersten Einrichtung. Setze unter Linux
 `HOST_UID` und `HOST_GID` in `.env` auf die Werte von `id -u` und `id -g`.
 
 ```sh
-docker compose up --build --wait
+docker compose up -d --build --wait
 ```
 
-Compose startet MySQL und nginx und erzeugt die lokalen Zertifikate.
+Compose erzeugt die lokalen Zertifikate und startet MySQL und nginx im Hintergrund.
 
 ### Backend und Frontend
 
-Starte beide Prozesse in getrennten Terminals aus dem Repository-Hauptverzeichnis.
+Starte danach das Backend im selben Terminal und das Frontend in einem zweiten.
+Führe beide Befehle im Repository-Hauptverzeichnis aus.
 
 ```sh
 mvn -pl backend spring-boot:run
@@ -91,8 +92,6 @@ und die [Einrichtung des ESP32](terminal/README.md#mit-echtem-esp32).
 
 ## Dokumentation
 
-- [Backend](backend/) · [Anmeldung und Sitzungen](backend/src/main/java/de/feswiesbaden/attendance/login/login.md)
-- [Weboberfläche für Lehrkräfte und Verwaltung](frontend/)
 - [Datenbankschema](diagramme/ERM/database-schema.md) · [Diagramme](diagramme/)
 - [Projektanforderungen auf GitHub](https://github.com/fes-wiesbaden/p4-gr5_schuelerzeiterfassung/issues)
 
