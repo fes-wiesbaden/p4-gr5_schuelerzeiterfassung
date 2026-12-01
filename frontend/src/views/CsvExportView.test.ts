@@ -1,40 +1,48 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { afterEach, expect, it, vi } from 'vitest'
+import PrimeVue from 'primevue/config'
+import { expect, it, vi } from 'vitest'
 import CsvExportView from './CsvExportView.vue'
-import { loadData, postJson } from '@/api/client'
 
-vi.mock('@/api/client', () => ({ loadData: vi.fn(), postJson: vi.fn() }))
+// Beantwortet Klassen und Schüler; der Export antwortet mit `exported`
+function stubFetch(exported: () => Response) {
+  const fetchMock = vi.fn<
+    (url: string, init?: RequestInit) => Promise<Response>
+  >(async (url) => {
+    if (url === '/api/classes')
+      return Response.json([
+        { id: 1, classCode: '26A' },
+        { id: 2, classCode: '26B' }
+      ])
+    if (url === '/api/students')
+      return Response.json([
+        { id: 11, classId: 1, firstName: 'Ada', lastName: 'Muster' },
+        { id: 21, classId: 2, firstName: 'Max', lastName: 'Muster' }
+      ])
+    return exported()
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
 
-afterEach(() => {
-  vi.restoreAllMocks()
-  vi.unstubAllGlobals()
-})
+async function mountView() {
+  const wrapper = mount(CsvExportView, { global: { plugins: [PrimeVue] } })
+  await flushPromises()
+  return wrapper
+}
 
 it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe herunter', async () => {
-  vi.mocked(loadData)
-    .mockResolvedValueOnce([
-      { id: 1, classCode: '26A' },
-      { id: 2, classCode: '26B' }
-    ])
-    .mockResolvedValueOnce([
-      { id: 11, classId: 1, firstName: 'Ada', lastName: 'Muster' },
-      { id: 21, classId: 2, firstName: 'Max', lastName: 'Muster' }
-    ])
-  vi.mocked(postJson).mockImplementation(
-    async () => new Response('Klasse;Name')
-  )
-  vi.stubGlobal('URL', {
-    createObjectURL: vi.fn(() => 'blob:csv'),
-    revokeObjectURL: vi.fn()
-  })
+  const fetchMock = stubFetch(() => new Response('Klasse;Name'))
+  // jsdom kennt keine Blob-Adressen. Ein Ersatz für das ganze URL-Objekt würde
+  // auch das Lesen der Cookies für den CSRF-Schutz zerstören
+  URL.createObjectURL = vi.fn(() => 'blob:csv')
+  URL.revokeObjectURL = vi.fn()
   const download = vi
     .spyOn(HTMLAnchorElement.prototype, 'click')
     .mockImplementation(function (this: HTMLAnchorElement) {
       expect(this.download).toBe('anwesenheit.csv')
     })
 
-  const wrapper = mount(CsvExportView)
-  await flushPromises()
+  const wrapper = await mountView()
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
@@ -51,15 +59,33 @@ it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe heru
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
-  expect(vi.mocked(postJson).mock.calls).toEqual([
-    ['/api/attendance/export', { classes: { 1: [] } }],
-    ['/api/attendance/export', { classes: { 1: [11] } }],
-    ['/api/attendance/export', { classes: { 1: [11], 2: [21] } }]
+  const exports = fetchMock.mock.calls
+    .filter(([url]) => url === '/api/attendance/export')
+    .map(([, init]) => JSON.parse(String(init?.body)))
+  expect(exports).toEqual([
+    { classes: { 1: [] } },
+    { classes: { 1: [11] } },
+    { classes: { 1: [11], 2: [21] } }
   ])
-  expect(vi.mocked(loadData).mock.calls).toEqual([
-    ['/api/classes'],
-    ['/api/students']
-  ])
+  // Die Schülerliste wird nur einmal geladen
+  expect(
+    fetchMock.mock.calls.filter(([url]) => url === '/api/students')
+  ).toHaveLength(1)
   expect(download).toHaveBeenCalledTimes(3)
+  wrapper.unmount()
+})
+
+it('erklärt, wenn eine Klasse heute keinen laufenden Unterrichtsblock hat', async () => {
+  stubFetch(() =>
+    Response.json({ code: 'NO_ACTIVE_EXPORT_BLOCK' }, { status: 400 })
+  )
+  const wrapper = await mountView()
+
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.get('[role="alert"]').text()).toContain(
+    'keinen laufenden Unterrichtsblock'
+  )
   wrapper.unmount()
 })

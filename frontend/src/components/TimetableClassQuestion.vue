@@ -5,34 +5,38 @@ import InputText from 'primevue/inputtext'
 
 import { todayInBerlin } from '@/api/attendance'
 import { classCodeKey } from '@/api/students'
-import type { ClassTarget, TimetableDraft } from '@/api/timetableImport'
+import {
+  validityProblem,
+  type ClassTarget,
+  type TimetableDraft
+} from '@/api/timetableImport'
 import { formatDate, toCalendarDate, toIsoDate } from '@/dateTime'
 import GermanDateInput from './GermanDateInput.vue'
 
 const props = defineProps<{ draft: TimetableDraft }>()
 const emit = defineEmits<{ done: [target: ClassTarget]; cancel: [] }>()
 
+function nextDay(iso: string) {
+  const date = toCalendarDate(iso) ?? new Date()
+  date.setDate(date.getDate() + 1)
+  return toIsoDate(date)
+}
+
 // Schritt 1 klärt die Klasse, Schritt 2 nur bei einer noch unbekannten Klasse,
 // ob sie gleich mit angelegt werden soll, Schritt 3 den Gültigkeitszeitraum
 const step = ref<'confirm' | 'create' | 'period'>('confirm')
 const code = ref(props.draft.classCode ?? '')
-const createClass = ref(false)
 const field = ref<{ $el: HTMLInputElement }>()
 const heading = ref<HTMLElement>()
 const hint = ref('')
 const today = todayInBerlin()
-
-function shiftDays(iso: string, days: number) {
-  const date = toCalendarDate(iso) ?? new Date()
-  date.setDate(date.getDate() + days)
-  return toIsoDate(date)
-}
+const tomorrow = nextDay(today)
 
 // Vorschlag: die Woche vom Bild, sofern sie noch vor uns liegt, sonst morgen
 const validFrom = ref(
   props.draft.weekStartsOn && props.draft.weekStartsOn > today
     ? props.draft.weekStartsOn
-    : shiftDays(today, 1)
+    : tomorrow
 )
 const validUntil = ref('')
 
@@ -61,37 +65,31 @@ function confirmClass() {
     field.value?.$el.focus()
     return
   }
-  createClass.value = false
   void show(existing.value ? 'period' : 'create')
 }
 
 function chooseBlock(block: { startsOn: string; endsOn: string }) {
-  validFrom.value =
-    block.startsOn > today ? block.startsOn : shiftDays(today, 1)
+  validFrom.value = block.startsOn > today ? block.startsOn : tomorrow
   validUntil.value = block.endsOn
   hint.value = ''
 }
 
 function finish() {
-  const forExisting = Boolean(existing.value) && !createClass.value
-  // Eine neue Klasse hat keine Vergangenheit, ihr Plan darf sofort gelten
-  if (!validFrom.value || (forExisting && validFrom.value <= today)) {
-    hint.value =
-      'Der Plan kann frühestens ab morgen gelten – vergangene Tage bleiben unverändert.'
-    return
-  }
-  if (validUntil.value && validUntil.value < validFrom.value) {
-    hint.value = 'Das Ende darf nicht vor dem Beginn liegen.'
-    return
-  }
+  const schoolClass = existing.value
+  hint.value = validityProblem(
+    validFrom.value,
+    validUntil.value,
+    Boolean(schoolClass)
+  )
+  if (hint.value) return
   const period = {
     validFrom: validFrom.value,
     validUntil: validUntil.value || undefined
   }
   emit(
     'done',
-    forExisting && existing.value
-      ? { mode: 'existing', classId: existing.value.id, ...period }
+    schoolClass
+      ? { mode: 'existing', classId: schoolClass.id, ...period }
       : { mode: 'new', classCode: code.value.trim(), ...period }
   )
 }
@@ -178,7 +176,7 @@ onMounted(() => heading.value?.focus())
           type="button"
           label="Ja, Klasse mit anlegen"
           size="small"
-          @click="((createClass = true), show('period'))"
+          @click="show('period')"
         />
         <Button
           type="button"
@@ -199,10 +197,10 @@ onMounted(() => heading.value?.focus())
     <template v-else>
       <h3 id="class-question-title" ref="heading" tabindex="-1">
         Wie lange gilt dieser Stundenplan für die Klasse „{{
-          existing && !createClass ? existing.classCode : code.trim()
+          existing?.classCode ?? code.trim()
         }}“?
       </h3>
-      <div v-if="blocks.length && !createClass" class="class-question__blocks">
+      <div v-if="blocks.length" class="class-question__blocks">
         <span>Unterrichtsblock übernehmen:</span>
         <Button
           v-for="block in blocks"
@@ -304,7 +302,7 @@ onMounted(() => heading.value?.focus())
 }
 
 .class-question__hint {
-  color: #8c3038;
+  color: var(--danger);
 }
 
 .class-question__actions {

@@ -1,3 +1,5 @@
+import type { SchoolClass } from './attendance'
+
 export interface Student {
   id: number
   firstName: string
@@ -11,13 +13,12 @@ export interface Student {
   excusedHours: number
   unexcusedHours: number
   // Fehlminuten ohne ganze Fehltage; aus ihnen entstehen die Zeugnisstunden
-  excusedPartialMinutes?: number
-  unexcusedPartialMinutes?: number
+  excusedPartialMinutes: number
+  unexcusedPartialMinutes: number
 }
 
-export interface StudentClass {
-  id: number
-  classCode: string
+// Klasse aus /api/classes mit ihrer Klassenleitung
+export interface StudentClass extends SchoolClass {
   classTeacherId: number
 }
 
@@ -42,21 +43,27 @@ export function normalizeName(value = '') {
 // Suchform ohne Groß-/Kleinschreibung und Akzente: „ozdemir“ findet „Özdemir“
 export function searchKey(value: string) {
   return value
-    .toLocaleLowerCase('de')
+    .toLocaleLowerCase('de-DE')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
 }
 
-// Durchsuchbarer Text, der auch Umschreibungen findet: „krueger“ und „kruger“
-// finden beide „Krüger“
+// Durchsuchbarer Text, der Umschreibungen in beide Richtungen findet:
+// „krueger“ und „kruger“ finden „Krüger“, „müller“ findet „Mueller“
 export function searchableText(value: string) {
+  const key = searchKey(value)
   const digraphs = value
-    .toLocaleLowerCase('de')
+    .toLocaleLowerCase('de-DE')
     .replace(/ä/g, 'ae')
     .replace(/ö/g, 'oe')
     .replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss')
-  return `${searchKey(value)} ${searchKey(digraphs)}`
+  // Gesucht wird mit searchKey, das aus „ü“ ein „u“ macht
+  const withoutDigraphs = key
+    .replace(/ae/g, 'a')
+    .replace(/oe/g, 'o')
+    .replace(/ue/g, 'u')
+  return `${key} ${searchKey(digraphs)} ${withoutDigraphs}`
 }
 
 // Vergleichsform für Klassenkürzel: zusätzlich ohne Leerzeichen, „10/11 BE“ = „10/11be“
@@ -82,6 +89,6 @@ export function classOfNamedStudent(
   return matches.length === 1 ? matches[0]!.classId : undefined
 }
 
-export function formatAbsenceTotals(days = 0, hours = 0) {
+export function formatAbsenceTotals(days: number, hours: number) {
   return `${days} ${days === 1 ? 'Tag' : 'Tage'} · ${hours} ${hours === 1 ? 'Stunde' : 'Stunden'}`
 }

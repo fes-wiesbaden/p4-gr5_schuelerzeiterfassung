@@ -19,7 +19,7 @@ export const WEEKDAYS: { value: Weekday; label: string }[] = [
   { value: 'FREITAG', label: 'Freitag' }
 ]
 
-interface SlotInput {
+export interface SlotInput {
   weekday: Weekday
   startsAt: string
   endsAt: string
@@ -217,6 +217,11 @@ export interface ScheduledLesson {
   cancelled?: boolean
 }
 
+// Fallen alle Stunden aus? Ohne Stunden gibt es nichts zurückzunehmen
+export function allCancelled(lessons: ScheduledLesson[]): boolean {
+  return lessons.length > 0 && lessons.every((lesson) => lesson.cancelled)
+}
+
 export interface ClassWeekDay {
   date: string
   lessons: ScheduledLesson[]
@@ -228,8 +233,8 @@ export interface TeachingBlock {
   endsOn: string
 }
 
+// Das Schuljahr berechnet die Ansicht selbst aus der angezeigten Woche
 export interface ClassSchedule {
-  schoolYear: number
   blocks: TeachingBlock[]
 }
 
@@ -240,8 +245,7 @@ export function loadClassSchedule(classId: number, signal?: AbortSignal) {
   )
 }
 
-// Trägt Unterrichtsausfall für ein Datum ein. Ohne Uhrzeit gilt er für alle
-// Unterrichtszeiten des Tages
+// Schüler mit händischen Fehlminuten an einem Tag mit neuem Ausfall
 export interface ManualAbsenceHint {
   studentId: number
   firstName: string
@@ -250,6 +254,9 @@ export interface ManualAbsenceHint {
   minutes: number
 }
 
+// Trägt Unterrichtsausfall für ein Datum ein. Ohne Uhrzeit gilt er für alle
+// Unterrichtszeiten des Tages. Die Antwort nennt Schüler mit händischen
+// Fehlminuten, damit die Lehrkraft prüfen kann, ob sie zur ausgefallenen Zeit gehören
 export async function cancelLessons(
   classId: number,
   date: string,
@@ -261,8 +268,6 @@ export async function cancelLessons(
       startsAt: startsAt ? formatTime(startsAt) : null
     })
   )
-  // Schüler mit händischen Fehlminuten an diesem Tag, damit die Lehrkraft
-  // prüfen kann, ob sie zur ausgefallenen Zeit gehören
   return (
     ((await response.json()) as { manualAbsences?: ManualAbsenceHint[] })
       .manualAbsences ?? []

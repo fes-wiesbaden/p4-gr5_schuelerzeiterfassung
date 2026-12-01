@@ -41,6 +41,8 @@ watch(
   }
 )
 
+// Markiert den Navigationspunkt der aktuellen Seite. Unterseiten wie ein
+// Schülerprofil markieren ihren Bereich als „location“
 function currentSection(routeName: string) {
   if (route.name === routeName) return 'page'
   if (routeName === 'schueler' && route.name === 'schueler-detail')
@@ -152,7 +154,6 @@ function handleSidebarKeydown(event: KeyboardEvent) {
                     'app-nav__link--active': currentSection(item.routeName)
                   }"
                   :aria-current="currentSection(item.routeName)"
-                  active-class="app-nav__link--active"
                 >
                   <i class="pi" :class="item.icon" aria-hidden="true" />
                   <span>{{ item.label }}</span>
@@ -207,10 +208,10 @@ function handleSidebarKeydown(event: KeyboardEvent) {
   margin: 0;
   transform: translateX(-50%);
   padding: 10px 12px 10px 14px;
-  border: 1px solid #bfe8cc;
+  border: 1px solid var(--success-line);
   border-radius: 10px;
-  background: #e7f6ec;
-  color: #14602f;
+  background: var(--success-soft);
+  color: var(--success);
   font-weight: 600;
   box-shadow: 0 6px 18px rgb(38 29 52 / 0.08);
 }

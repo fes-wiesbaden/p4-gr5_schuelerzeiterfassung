@@ -1,5 +1,8 @@
 import type { RouteLocationRaw } from 'vue-router'
+
+import { formatDate, formatTime } from '@/dateTime'
 import { berlinInstant, STATUS_LABELS, type DailyStudent } from './attendance'
+import { loadAttendanceWeek } from './attendanceHistory'
 import { changeData, loadData } from './client'
 import {
   addBlock,
@@ -9,7 +12,6 @@ import {
   createBlockPlan,
   createTimetable,
   deleteSlot,
-  formatTime,
   loadClassWeek,
   loadOverview,
   resetAccounts,
@@ -29,8 +31,6 @@ import {
   type Student,
   type StudentClass
 } from './students'
-import { formatDate } from '@/dateTime'
-import { loadAttendanceWeek } from './attendanceHistory'
 
 export type CommandHint = { key: string; fields: Record<string, string | null> }
 export type CommandResult = {
@@ -135,8 +135,13 @@ const attendanceDate = date('date', 'Datum')
 const period = [date('date', 'Beginn'), date('endDate', 'Ende')]
 const startsAt = time('startsAt', 'Beginn')
 const endsAt = time('endsAt', 'Ende')
+// Das Modell nennt den Status als Enum, etwa MIT_ATTEST_ENTSCHULDIGT
 const status = choice('status', 'Neuer Status', () =>
-  Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))
+  Object.entries(STATUS_LABELS).map(([value, label]) => ({
+    value,
+    label,
+    aliases: [value]
+  }))
 )
 const weekday = choice('weekday', 'Wochentag', () =>
   WEEKDAYS.map((day) => ({ value: day.value, label: day.label }))
@@ -382,8 +387,7 @@ export const commands: Record<string, Definition> = {
         return `${WEEKDAYS[index]?.label} ${formatDate(day.date)}: ${lessons.join(', ') || 'kein Unterricht'}`
       })
       return {
-        text: `${currentClass(v, ctx).classCode}
-${text.join('\n')}`,
+        text: `${currentClass(v, ctx).classCode}\n${text.join('\n')}`,
         link: {
           label: 'Wochenstundenplan öffnen',
           to: { name: 'planung', query: { klasse: v.classCode, datum: v.date } }
@@ -411,8 +415,7 @@ ${text.join('\n')}`,
           return `${formatDate(day.date)} · ${detail}`
         })
       return {
-        text: `${person.firstName} ${person.lastName}
-${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
+        text: `${person.firstName} ${person.lastName}\n${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
         link: {
           label: 'Schülerprofil mit dieser Woche öffnen',
           to: {
@@ -440,19 +443,14 @@ ${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
     title: 'Schülerstammdaten ändern',
     fields: [cls(true), student, ...studentDetails],
     needs: ['classes', 'staff', 'students'],
-    run: (v, ctx) => {
-      const current = currentStudent(v, ctx)
-      return write(
+    // Das Formular füllt die bisherigen Stammdaten vor; alle Felder sind Pflicht
+    run: (v) =>
+      write(
         studentPath(v),
         'PUT',
-        {
-          firstName: v.firstName || current.firstName,
-          lastName: v.lastName || current.lastName,
-          birthDate: v.birthDate || current.birthDate
-        },
+        { ...details(v), birthDate: v.birthDate },
         'Schülerstammdaten gespeichert.'
       )
-    }
   },
   delete_student: {
     title: 'Schüler löschen',
@@ -476,7 +474,7 @@ ${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
     'manual-absence-minutes',
     (v) => ({
       minutes: Number(v.minutes),
-      note: String(v.note ?? '').trim(),
+      note: (v.note ?? '').trim(),
       requestId: v.requestId
     }),
     'Fehlminuten gebucht.'

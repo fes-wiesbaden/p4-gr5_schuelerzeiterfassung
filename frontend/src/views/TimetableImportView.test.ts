@@ -165,6 +165,13 @@ it('markiert die vom Server abgelehnte Zeile und behält den Entwurf', async () 
   expect(
     wrapper.findAll('.import__row')[1]!.classes('import__row--problem')
   ).toBe(true)
+
+  // Nach dem Umsortieren passt die gemeldete Zeilennummer nicht mehr
+  await wrapper
+    .findAll('button')
+    .find((button) => button.text() === 'Nach Tag und Uhrzeit sortieren')!
+    .trigger('click')
+  expect(wrapper.find('.import__row--problem').exists()).toBe(false)
   wrapper.unmount()
 })
 

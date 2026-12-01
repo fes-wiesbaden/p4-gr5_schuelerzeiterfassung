@@ -1,4 +1,4 @@
-import { loadData } from './client'
+import { changeData, loadData } from './client'
 
 // Tagesstatus wie im Backend-Enum AttendanceStatus
 export const STATUS_LABELS = {
@@ -11,6 +11,11 @@ export const STATUS_LABELS = {
 } as const
 
 export type AttendanceStatus = keyof typeof STATUS_LABELS
+
+// Anzeigetext eines Status; unbekannte Werte erscheinen unverändert
+export function statusLabel(status: string): string {
+  return STATUS_LABELS[status as AttendanceStatus] ?? status
+}
 
 export interface DailyStudent {
   studentId: number
@@ -82,4 +87,36 @@ export function todayInBerlin(): string {
 
 export function loadClasses(signal?: AbortSignal) {
   return loadData<SchoolClass[]>('/api/classes', signal)
+}
+
+// Nach Stundenplan vorausgewählte Klasse und aktuelle Serverzeit
+export function loadCurrentClass(signal?: AbortSignal) {
+  return loadData<CurrentClass>('/api/attendance/current-class', signal)
+}
+
+// Tagesstatus aller Schüler einer Klasse an einem Berliner Kalendertag
+export function loadClassAttendance(
+  classId: number,
+  date: string,
+  signal?: AbortSignal
+) {
+  return loadData<DailyStudent[]>(
+    `/api/classes/${classId}/attendance?date=${date}`,
+    signal
+  )
+}
+
+// Ändert den Status ab dem angegebenen Zeitpunkt. `changed` ist false, wenn
+// der Status bereits galt
+export function correctStatus(
+  studentId: number,
+  date: string,
+  status: AttendanceStatus,
+  occurredAt: string
+) {
+  return changeData(
+    `/api/students/${studentId}/attendance/${date}/status-corrections`,
+    'POST',
+    { status, occurredAt }
+  )
 }

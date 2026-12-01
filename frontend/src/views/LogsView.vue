@@ -13,12 +13,7 @@ import TabPanels from 'primevue/tabpanels'
 import Tabs from 'primevue/tabs'
 
 import LogFilterForm from '@/components/LogFilterForm.vue'
-import {
-  STATUS_LABELS,
-  berlinInstant,
-  todayInBerlin,
-  type AttendanceStatus
-} from '@/api/attendance'
+import { berlinInstant, statusLabel, todayInBerlin } from '@/api/attendance'
 import {
   EVENT_LABELS,
   formatDateTime,
@@ -26,13 +21,15 @@ import {
   type AuditEntry,
   type RawScanEntry
 } from '@/api/logs'
+import { toCalendarDate, toIsoDate } from '@/dateTime'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const PAGE_SIZE = 25
 const today = todayInBerlin()
-const firstDay = new Date(today)
-firstDay.setUTCDate(firstDay.getUTCDate() - 6)
+// Voreingestellt sind die letzten sieben Berliner Tage einschließlich heute
+const firstDay = toCalendarDate(today)!
+firstDay.setDate(firstDay.getDate() - 6)
 
 const EVENT_OPTIONS = [
   { label: 'Alle', value: '' },
@@ -53,7 +50,7 @@ function utcInstant(local: string, addMinutes = 0): string {
 // halb ausgefüllte Eingabefelder
 function logTable<T>(kind: 'raw-scans' | 'audits', defaultSort: string) {
   const input = reactive({
-    from: `${firstDay.toISOString().slice(0, 10)}T00:00`,
+    from: `${toIsoDate(firstDay)}T00:00`,
     to: `${today}T23:59`,
     search: '',
     eventType: ''
@@ -157,8 +154,8 @@ function messages(state: { rangeError: string; error: string }): string {
   return [state.rangeError, state.error].filter(Boolean).join(' ')
 }
 
-function statusLabel(status: string | null): string {
-  return status ? (STATUS_LABELS[status as AttendanceStatus] ?? status) : '–'
+function statusText(status: string | null): string {
+  return status ? statusLabel(status) : '–'
 }
 
 function minutes(entry: AuditEntry): string {
@@ -307,8 +304,8 @@ function signed(value: number): string {
               </Column>
               <Column header="Status">
                 <template #body="{ data }">
-                  {{ statusLabel(data.oldStatus) }} →
-                  {{ statusLabel(data.newStatus) }}
+                  {{ statusText(data.oldStatus) }} →
+                  {{ statusText(data.newStatus) }}
                 </template>
               </Column>
               <Column header="Minuten">
@@ -365,6 +362,6 @@ function signed(value: number): string {
 
 .logs__error {
   margin: 0;
-  color: #b42318;
+  color: var(--danger);
 }
 </style>

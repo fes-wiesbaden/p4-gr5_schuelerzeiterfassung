@@ -11,11 +11,13 @@ import { todayInBerlin } from '@/api/attendance'
 import { classCodeKey } from '@/api/students'
 import { formatDate, timePattern, toCalendarDate, toIsoDate } from '@/dateTime'
 import TimetableGrid from '@/components/TimetableGrid.vue'
-import { WEEKDAYS, type Weekday } from '@/api/planning'
+import { WEEKDAYS } from '@/api/planning'
 import {
   importTimetable,
   timetableDraft,
   TimetableImportError,
+  validityProblem,
+  type ClassTarget,
   type DraftSlot,
   type ImportClass,
   type TimetableDraft
@@ -54,19 +56,22 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', checkDraftSession)
   sessionCheck?.abort()
 })
+
 const saving = ref(false)
 const error = ref('')
 const failedSlot = ref<number | null>(null)
 const created = ref('')
 const createdClass = ref('')
 
-// Zuordnung des Plans: bestehende Klasse, neue Klasse oder keine. Die
-// Antworten aus dem Chat belegen die Felder vor
+// Vorschlag für den Beginn, wenn der Chat keinen Zeitraum nennt
 function nextMonday() {
   const date = toCalendarDate(todayInBerlin()) ?? new Date()
   date.setDate(date.getDate() + ((8 - date.getDay()) % 7 || 7))
   return toIsoDate(date)
 }
+
+// Zuordnung des Plans: bestehende Klasse, neue Klasse oder keine. Die
+// Antworten aus dem Chat belegen die Felder vor
 const classMode = ref<'existing' | 'new' | 'none'>('none')
 const classId = ref<number | null>(null)
 const validFrom = ref('')
@@ -105,6 +110,26 @@ watch(draft, (next, previous) => {
   fillFrom(next)
 })
 
+// Die aktuelle Auswahl als Zuordnung des Entwurfs. Eine bestehende Klasse ohne
+// gewählte Klasse lässt sich noch nicht merken und zählt als keine Zuordnung
+function currentTarget(): ClassTarget {
+  const period = {
+    validFrom: validFrom.value,
+    validUntil: validUntil.value || undefined
+  }
+  if (classMode.value === 'existing' && classId.value !== null)
+    return { mode: 'existing', classId: classId.value, ...period }
+  if (classMode.value === 'new')
+    return {
+      mode: 'new',
+      classCode: newClassCode.value,
+      classTeacherId: classTeacherId.value,
+      blockPlanId: blockPlanId.value,
+      ...period
+    }
+  return { mode: 'none' }
+}
+
 // Die Auswahl gehört zum Entwurf und übersteht so ein Neuladen der Seite
 watch(
   [
@@ -117,25 +142,7 @@ watch(
     blockPlanId
   ],
   () => {
-    if (!draft.value) return
-    draft.value.target =
-      classMode.value === 'existing' && classId.value !== null
-        ? {
-            mode: 'existing',
-            classId: classId.value,
-            validFrom: validFrom.value,
-            validUntil: validUntil.value || undefined
-          }
-        : classMode.value === 'new'
-          ? {
-              mode: 'new',
-              classCode: newClassCode.value,
-              classTeacherId: classTeacherId.value,
-              blockPlanId: blockPlanId.value,
-              validFrom: validFrom.value,
-              validUntil: validUntil.value || undefined
-            }
-          : { mode: 'none' }
+    if (draft.value) draft.value.target = currentTarget()
   }
 )
 
@@ -147,17 +154,12 @@ const selectedClassCode = computed(
 // Liefert die Klassenangaben für die Übernahme oder einen Hinweis, was fehlt
 function classSelection(): { value: ImportClass } | { problem: string } {
   if (classMode.value === 'none') return { value: null }
-  if (!validFrom.value) return { problem: 'Wähle, ab wann der Plan gilt.' }
-  // Eine neue Klasse hat keine Vergangenheit, ihr Plan darf sofort gelten
-  if (classMode.value === 'existing' && validFrom.value <= todayInBerlin())
-    return {
-      problem:
-        'Der neue Stundenplan kann frühestens ab morgen gelten. Wähle ein späteres Datum.'
-    }
-  if (validUntil.value && validUntil.value < validFrom.value)
-    return {
-      problem: 'Das Ende der Gültigkeit darf nicht vor dem Beginn liegen.'
-    }
+  const period = validityProblem(
+    validFrom.value,
+    validUntil.value,
+    classMode.value === 'existing'
+  )
+  if (period) return { problem: period }
   if (classMode.value === 'existing') {
     if (classId.value === null) return { problem: 'Wähle die Klasse aus.' }
     return {
@@ -202,12 +204,18 @@ const clock = new RegExp(`^${timePattern}$`)
 
 const order = new Map(WEEKDAYS.map((day, index) => [day.value, index]))
 
-// Beschreibt, was an einer Zeile noch fehlt. Leer bedeutet: übernahmebereit
-function problem(slot: DraftSlot): string {
+function timeProblem(slot: DraftSlot): string {
   if (!clock.test(slot.startsAt) || !clock.test(slot.endsAt))
     return 'Beginn und Ende als Uhrzeit (HH:MM) eintragen.'
   if (slot.startsAt >= slot.endsAt)
     return 'Das Ende muss nach dem Beginn liegen.'
+  return ''
+}
+
+// Beschreibt, was an einer Zeile noch fehlt. Leer bedeutet: übernahmebereit
+function problem(slot: DraftSlot): string {
+  const time = timeProblem(slot)
+  if (time) return time
   if (slot.roomId === null)
     return slot.roomNumber
       ? `Raum „${slot.roomNumber}“ ist nicht in den Stammdaten – bitte einen Raum wählen.`
@@ -250,17 +258,11 @@ const openProblems = computed(
       .length
 )
 
-// Vorschau im gewohnten Wochenraster; unvollständige Zeilen fehlen dort noch
+// Vorschau im gewohnten Wochenraster; Zeilen ohne gültige Uhrzeiten fehlen dort noch
 const previewDays = computed(() =>
   WEEKDAYS.map((day) => ({
     lessons: (draft.value?.slots ?? [])
-      .filter(
-        (slot) =>
-          slot.weekday === day.value &&
-          clock.test(slot.startsAt) &&
-          clock.test(slot.endsAt) &&
-          slot.startsAt < slot.endsAt
-      )
+      .filter((slot) => slot.weekday === day.value && !timeProblem(slot))
       .map((slot) => ({
         startsAt: `${slot.startsAt}:00`,
         endsAt: `${slot.endsAt}:00`,
@@ -299,7 +301,9 @@ const previewPeriods = computed(() => {
   })
 })
 
+// Die vom Server gemeldete Zeilennummer passt nach jeder Umordnung nicht mehr
 function sortSlots() {
+  failedSlot.value = null
   draft.value?.slots.sort(
     (left, right) =>
       (order.get(left.weekday) ?? 0) - (order.get(right.weekday) ?? 0) ||
@@ -310,7 +314,7 @@ function sortSlots() {
 function addSlot() {
   failedSlot.value = null
   draft.value?.slots.push({
-    weekday: 'MONTAG' as Weekday,
+    weekday: 'MONTAG',
     startsAt: '',
     endsAt: '',
     subject: null,
@@ -365,19 +369,25 @@ async function save() {
     return
   }
   const schoolClass = selection.value
-  const classText =
-    schoolClass === null
-      ? 'Er wird keiner Klasse zugeordnet; bestehende Stundenpläne und Klassen ändern sich nicht.'
-      : 'id' in schoolClass
-        ? `Für die Klasse ${selectedClassCode.value} gilt er ${periodText.value}. Davor${schoolClass.validUntil ? ' und danach' : ''} gilt ihr bisheriger Plan; vergangene Tage ändern sich nicht.`
-        : `Zusätzlich wird die Klasse ${schoolClass.classCode} neu angelegt; der Plan gilt für sie ${periodText.value}.`
+  // Text der Rückfrage und der Erfolgsanzeige zur gewählten Klasse
+  let classText =
+    'Er wird keiner Klasse zugeordnet; bestehende Stundenpläne und Klassen ändern sich nicht.'
+  let doneText = ''
+  if (schoolClass && 'id' in schoolClass) {
+    doneText = `Für die Klasse ${selectedClassCode.value} gilt er ${periodText.value}.`
+    classText = `${doneText} Davor${schoolClass.validUntil ? ' und danach' : ''} gilt ihr bisheriger Plan; vergangene Tage ändern sich nicht.`
+  } else if (schoolClass) {
+    classText = `Zusätzlich wird die Klasse ${schoolClass.classCode} neu angelegt; der Plan gilt für sie ${periodText.value}.`
+    doneText = `Die Klasse ${schoolClass.classCode} wurde neu angelegt; der Plan gilt für sie ${periodText.value}.`
+  }
+  const count = current.slots.length
   if (
     !(await confirmAction({
       title:
         schoolClass && 'classCode' in schoolClass
           ? 'Stundenplan und Klasse anlegen?'
           : 'Stundenplan anlegen?',
-      message: `„${name}“ wird mit ${current.slots.length} Unterrichtszeiten als neuer Stundenplan angelegt.\n${classText}`,
+      message: `„${name}“ wird mit ${count} ${count === 1 ? 'Unterrichtszeit' : 'Unterrichtszeiten'} als neuer Stundenplan angelegt.\n${classText}`,
       confirmLabel: 'Jetzt anlegen'
     }))
   )
@@ -397,12 +407,7 @@ async function save() {
       })),
       schoolClass
     )
-    createdClass.value =
-      schoolClass === null
-        ? ''
-        : 'id' in schoolClass
-          ? `Für die Klasse ${selectedClassCode.value} gilt er ${periodText.value}.`
-          : `Die Klasse ${schoolClass.classCode} wurde neu angelegt; der Plan gilt für sie ${periodText.value}.`
+    createdClass.value = doneText
     created.value = name
     draft.value = undefined
     showNotice(`Stundenplan „${name}“ angelegt.`)

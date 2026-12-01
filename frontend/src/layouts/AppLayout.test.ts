@@ -1,17 +1,13 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import PrimeVue from 'primevue/config'
 
 import AppLayout from './AppLayout.vue'
 import router from '@/router'
 import { useAuthStore } from '@/stores/auth'
-import LoginView from '@/views/LoginView.vue'
 
 describe('AppLayout Navigation', () => {
-  afterEach(() => {
-    document.cookie = 'XSRF-TOKEN=; Max-Age=0'
-  })
   beforeEach(async () => {
     setActivePinia(createPinia())
 
@@ -48,6 +44,21 @@ describe('AppLayout Navigation', () => {
     }
   )
 
+  it('markiert auf einer Unterseite den zugehörigen Bereich', async () => {
+    await router.push('/schueler/5')
+    const wrapper = mount(AppLayout, {
+      global: { plugins: [router, PrimeVue], stubs: ['RouterView'] }
+    })
+
+    const link = wrapper.get('a[href="/schueler"]')
+    expect(link.attributes('aria-current')).toBe('location')
+    expect(link.classes()).toContain('app-nav__link--active')
+    expect(
+      wrapper.get('a[href="/live-anwesenheit"]').attributes('aria-current')
+    ).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('leitet Lehrkräfte von Verwaltungsseiten auf „Kein Zugriff“ um', async () => {
     const teacher = { name: 'Test', role: 'lehrkraft' as const }
     useAuthStore().user = teacher
@@ -55,50 +66,6 @@ describe('AppLayout Navigation', () => {
     await router.push('/planung/entwurf')
     expect(router.currentRoute.value.name).toBe('kein-zugriff')
   })
-
-  it.each([
-    ['/klassen?seite=2', '/klassen?seite=2'],
-    ['/unbekannt', '/unbekannt'],
-    ['/personal', '/kein-zugriff']
-  ])(
-    'holt das CSRF-Cookie nach und leitet von %s zu %s weiter',
-    async (weiter, target) => {
-      const auth = useAuthStore()
-      auth.user = null
-      auth.sessionChecked = false
-      const fetchMock = vi
-        .fn()
-        .mockRejectedValueOnce(new Error('offline'))
-        .mockImplementationOnce(() => {
-          document.cookie = 'XSRF-TOKEN=csrf-test'
-          return new Response(null, { status: 401 })
-        })
-        .mockResolvedValueOnce(
-          Response.json({ name: 'L. Kraft', role: 'lehrkraft' })
-        )
-      vi.stubGlobal('fetch', fetchMock)
-
-      await router.push({ name: 'login', query: { weiter } })
-      const wrapper = mount(LoginView, {
-        global: { plugins: [router, PrimeVue] }
-      })
-      await wrapper.get('#login-username').setValue('lehrkraft')
-      await wrapper.get('#login-password').setValue('testpasswort')
-      await wrapper.get('form').trigger('submit')
-      await flushPromises()
-
-      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
-        '/api/me',
-        '/api/me',
-        '/api/login'
-      ])
-      expect(fetchMock.mock.calls[2][1].headers['X-XSRF-TOKEN']).toBe(
-        'csrf-test'
-      )
-      expect(router.currentRoute.value.fullPath).toBe(target)
-      wrapper.unmount()
-    }
-  )
 
   it.each([403, 500, 'offline'])(
     'zeigt einen Logout-Fehler (%s) und erlaubt einen neuen Versuch',

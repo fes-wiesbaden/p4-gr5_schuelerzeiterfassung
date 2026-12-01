@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import PrimeVue from 'primevue/config'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -45,12 +45,7 @@ describe('LogsView', () => {
     // 08:00 Berliner Sommerzeit
     vi.setSystemTime(new Date('2026-09-14T06:00:00Z'))
     vi.stubGlobal('fetch', fetchMock)
-    // jsdom kennt weder ResizeObserver (Reiterleiste) noch matchMedia (Auswahlfeld)
-    vi.stubGlobal('matchMedia', () => ({
-      matches: false,
-      addEventListener() {},
-      removeEventListener() {}
-    }))
+    // jsdom kennt kein ResizeObserver, das die Reiterleiste verwendet
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -70,7 +65,6 @@ describe('LogsView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    vi.unstubAllGlobals()
     fetchMock.mockReset()
   })
 
@@ -83,6 +77,12 @@ describe('LogsView', () => {
 
   function urls() {
     return fetchMock.mock.calls.map(([url]) => new URL(url, 'http://x'))
+  }
+
+  function classHeader(wrapper: VueWrapper) {
+    return wrapper
+      .findAll('th')
+      .find((element) => element.text().includes('Klasse'))!
   }
 
   it('zeigt Lehrkräften nur die RawScans der letzten sieben Berliner Tage', async () => {
@@ -154,9 +154,7 @@ describe('LogsView', () => {
     expect(urls().at(-1)!.searchParams.get('page')).toBe('0')
     expect(wrapper.find('.p-paginator').exists()).toBe(false)
 
-    const header = wrapper
-      .findAll('th')
-      .find((element) => element.text().includes('Klasse'))!
+    const header = classHeader(wrapper)
     await header.trigger('click')
     await flushPromises()
     const params = urls().at(-1)!.searchParams
@@ -189,9 +187,7 @@ describe('LogsView', () => {
       .find('.log-filter__search input')
       .setValue('noch nicht gesendet')
 
-    const header = wrapper
-      .findAll('th')
-      .find((element) => element.text().includes('Klasse'))!
+    const header = classHeader(wrapper)
     await header.trigger('click')
     await flushPromises()
     expect(urls().at(-1)!.searchParams.has('search')).toBe(false)
@@ -217,9 +213,7 @@ describe('LogsView', () => {
     await from.setValue('2026-09-14T10:00')
     await to.setValue('2026-09-14T09:00')
     await wrapper.find('form').trigger('submit')
-    const header = wrapper
-      .findAll('th')
-      .find((element) => element.text().includes('Klasse'))!
+    const header = classHeader(wrapper)
     await header.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('gültigen Zeitraum')
@@ -244,9 +238,7 @@ describe('LogsView', () => {
   it('zeigt Zeitraum- und Ladefehler gemeinsam an', async () => {
     const wrapper = await mountAs('lehrkraft')
     fetchMock.mockRejectedValueOnce(new Error('offline'))
-    const header = wrapper
-      .findAll('th')
-      .find((element) => element.text().includes('Klasse'))!
+    const header = classHeader(wrapper)
     await header.trigger('click')
     await flushPromises()
     const [from, to] = wrapper.findAll('input[type="datetime-local"]')
@@ -266,9 +258,7 @@ describe('LogsView', () => {
     fetchMock.mockImplementationOnce(
       () => new Promise<Response>((resolve) => (answerSlowRequest = resolve))
     )
-    const header = wrapper
-      .findAll('th')
-      .find((element) => element.text().includes('Klasse'))!
+    const header = classHeader(wrapper)
     await header.trigger('click')
     await header.trigger('click')
     await flushPromises()

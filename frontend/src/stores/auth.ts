@@ -26,6 +26,10 @@ function announceSessionChange() {
 // vorhandene Benutzernamen möglich ist. Verbindungsfehler haben einen eigenen Hinweis
 const LOGIN_FAILED =
   'Benutzername oder Passwort stimmen nicht. Bitte prüfe beide Eingaben.'
+// HTTP 403 heißt: Das CSRF-Token fehlte. Die Antwort setzt ein neues Token,
+// deshalb gelingt der nächste Versuch. Die Zugangsdaten wurden nicht geprüft
+const LOGIN_TOKEN_EXPIRED =
+  'Die Sicherheitsprüfung der Anmeldung ist abgelaufen. Bitte melde dich erneut an.'
 const SERVER_UNREACHABLE =
   'Server nicht erreichbar. Bitte später erneut versuchen.'
 
@@ -55,7 +59,8 @@ export const useAuthStore = defineStore('auth', () => {
       const response = await postJson('/api/login', { username, password })
 
       if (!response.ok) {
-        errorMessage.value = LOGIN_FAILED
+        errorMessage.value =
+          response.status === 403 ? LOGIN_TOKEN_EXPIRED : LOGIN_FAILED
         return false
       }
 
@@ -124,6 +129,8 @@ export const useAuthStore = defineStore('auth', () => {
       sessionChecked.value = response.ok || response.status === 401
     } catch {
       if (signal?.aborted) return
+      // Ohne Verbindung bleibt ein gespeicherter Stundenplan-Entwurf erhalten;
+      // setUser(null) würde ihn verwerfen
       user.value = null
       sessionChecked.value = false
     }

@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { loadData, postJson } from '@/api/client'
+import Button from 'primevue/button'
+import Checkbox from 'primevue/checkbox'
+import { loadClasses, type SchoolClass } from '@/api/attendance'
+import { apiErrorMessage, loadData, postJson, readProblem } from '@/api/client'
+import { personLabel, type Student } from '@/api/students'
+import PageError from '@/components/PageError.vue'
 
-type SchoolClass = { id: number; classCode: string }
-type Student = {
-  id: number
-  classId: number
-  firstName: string
-  lastName: string
-}
 type Mode = 'class' | 'student' | 'group'
 
 const classes = ref<SchoolClass[]>([])
@@ -24,7 +22,7 @@ const error = ref('')
 
 onMounted(async () => {
   try {
-    classes.value = await loadData('/api/classes')
+    classes.value = await loadClasses()
     classId.value = classes.value[0]?.id
   } catch {
     error.value = 'Klassen konnten nicht geladen werden.'
@@ -82,11 +80,14 @@ async function download() {
       classes: selection.value
     })
     if (!response.ok) {
-      const body = await response.json().catch(() => null)
-      error.value =
-        body?.code === 'NO_ACTIVE_EXPORT_BLOCK'
-          ? 'Mindestens eine ausgewählte Klasse hat heute keinen laufenden Unterrichtsblock.'
-          : 'CSV konnte nicht exportiert werden. Bitte Auswahl und Berechtigung prüfen.'
+      error.value = apiErrorMessage(
+        (await readProblem(response)).code,
+        'CSV konnte nicht exportiert werden. Bitte Auswahl und Berechtigung prüfen.',
+        {
+          NO_ACTIVE_EXPORT_BLOCK:
+            'Mindestens eine ausgewählte Klasse hat heute keinen laufenden Unterrichtsblock.'
+        }
+      )
       return
     }
     const url = URL.createObjectURL(await response.blob())
@@ -96,7 +97,7 @@ async function download() {
     link.click()
     window.setTimeout(() => URL.revokeObjectURL(url), 1000)
   } catch {
-    error.value = 'CSV konnte nicht exportiert werden.'
+    error.value = 'CSV konnte nicht exportiert werden. Prüfe die Verbindung.'
   } finally {
     downloading.value = false
   }
@@ -105,18 +106,18 @@ async function download() {
 
 <template>
   <section>
-    <h1>Anwesenheit exportieren</h1>
+    <h1>CSV-Export</h1>
     <p>
       Die CSV enthält die Tagesanwesenheiten vom Beginn des laufenden Blocks bis
       heute und die aktuellen Minutenkonten.
     </p>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <PageError :message="error" />
     <p v-if="loading" role="status">Daten werden geladen …</p>
     <p v-else-if="!classes.length && !error">Keine Klasse verfügbar.</p>
 
     <form v-if="classes.length" @submit.prevent="download">
       <fieldset class="export-form" :disabled="loading || downloading">
-        <legend>CSV-Export</legend>
+        <legend>Was soll exportiert werden?</legend>
         <label>
           Exportumfang
           <select v-model="mode" @change="changeMode">
@@ -149,7 +150,7 @@ async function download() {
                 :key="student.id"
                 :value="student.id"
               >
-                {{ student.lastName }}, {{ student.firstName }}
+                {{ personLabel(student) }}
               </option>
             </optgroup>
           </select>
@@ -162,15 +163,19 @@ async function download() {
               Keine Schüler in dieser Klasse.
             </p>
             <label v-for="student in students[item.id]" :key="student.id">
-              <input v-model="group" type="checkbox" :value="student.id" />
-              {{ student.lastName }}, {{ student.firstName }}
+              <Checkbox v-model="group" :value="student.id" />
+              {{ personLabel(student) }}
             </label>
           </fieldset>
         </template>
 
-        <button type="submit" :disabled="!Object.keys(selection).length">
-          {{ downloading ? 'CSV wird erstellt …' : 'CSV herunterladen' }}
-        </button>
+        <Button
+          type="submit"
+          :label="downloading ? 'CSV wird erstellt …' : 'CSV herunterladen'"
+          icon="pi pi-download"
+          :loading="downloading"
+          :disabled="!Object.keys(selection).length"
+        />
       </fieldset>
     </form>
   </section>
@@ -186,6 +191,27 @@ async function download() {
 .export-form {
   max-width: 36rem;
   justify-items: start;
+  margin: 0;
+  padding: 18px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.export-form > legend {
+  font-weight: 650;
+}
+
+.export-group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.export-group legend {
+  margin-bottom: 0.25rem;
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 
 .export-form select {
