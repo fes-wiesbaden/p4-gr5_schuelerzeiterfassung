@@ -143,7 +143,7 @@ const scans = logTable<RawScanEntry>('raw-scans', 'scannedAt')
 const audits = logTable<AuditEntry>('audits', 'occurredAt')
 scans.load()
 
-// Die Audit-Logs werden erst beim ersten Öffnen ihres Reiters geladen
+// Das Änderungsprotokoll wird erst beim ersten Öffnen seines Reiters geladen
 let auditsOpened = false
 function openTab(value: string | number) {
   if (value === 'audits' && !auditsOpened) {
@@ -183,8 +183,8 @@ function signed(value: number): string {
 
     <Tabs class="page-tabs" value="raw-scans" @update:value="openTab">
       <TabList>
-        <Tab value="raw-scans">RawScans</Tab>
-        <Tab v-if="auth.isAdmin" value="audits">Audit-Logs</Tab>
+        <Tab value="raw-scans">Rohscans</Tab>
+        <Tab v-if="auth.isAdmin" value="audits">Änderungsprotokoll</Tab>
       </TabList>
       <TabPanels>
         <TabPanel value="raw-scans">
