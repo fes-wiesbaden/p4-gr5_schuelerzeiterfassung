@@ -17,8 +17,9 @@ entfernt den Präfix nicht. Alle Browser-Anfragen laufen über HTTPS.
 | `POST /api/logout` | `{}` | `204`; Sitzung und Cookies werden entfernt |
 
 Login benötigt `Content-Type: application/json`. Parameter wie `charset=utf-8`
-sind erlaubt. Beide Felder müssen Strings sein; der Benutzername darf nicht
-leer oder ausschließlich Leerraum sein und höchstens 120 Zeichen enthalten.
+sind erlaubt. Beide Felder müssen Strings sein; der Benutzername wird am Rand
+gekürzt (wie beim Anlegen), darf dann nicht leer sein und höchstens 120 Zeichen
+enthalten.
 Das Passwort darf nicht leer sein und höchstens 72 UTF-8-Bytes enthalten
 (BCrypt-Grenze). Passwörter werden weder gekürzt noch getrimmt.
 
@@ -28,9 +29,9 @@ Beispielantwort mit ausschließlich erfundenen Daten:
 {"name":"Test Lehrkraft","role":"lehrkraft"}
 ```
 
-`name` enthält Vorname und Nachname aus `staff`. Die Datenbankrolle
-`ADMINISTRATOR` wird als `admin`, `LEHRKRAFT` als `lehrkraft` ausgegeben.
-Die Ausgabe enthält weder Benutzername, Passwort-Hash noch die Staff-Entity.
+`name` enthält Vorname und Nachname aus `staff`, ohne Vorname nur den Nachnamen.
+Die Datenbankrolle `ADMINISTRATOR` wird als `admin`, `LEHRKRAFT` als `lehrkraft`
+ausgegeben. Die Ausgabe enthält weder Benutzername noch Passwort-Hash.
 
 | Status | Bedeutung |
 | --- | --- |
@@ -67,11 +68,13 @@ und behält Springs XOR-Schutz für CSRF-Request-Attribute bei.
 
 ## Passwörter und Sitzungen
 
-- `StaffRepository` liest vorhandene Benutzer; `DaoAuthenticationProvider`
-  vergleicht das Passwort mit `staff.password_hash`.
+- `StaffRepository` (Paket `repository`) liest vorhandene Benutzer;
+  `DaoAuthenticationProvider` vergleicht das Passwort mit `staff.password_hash`.
 - Der bereitgestellte `PasswordEncoder` erzeugt BCrypt-Hashes mit Kostenfaktor
   12. Gespeichert werden 60 Zeichen ohne `{bcrypt}`-Präfix. Es gibt keine
-  Standardkonten, Passwortmigration oder Benutzeranlage.
+  Standardkonten oder Passwortmigration. Lehrkräfte legt die Verwaltung an; ein
+  neues Passwort braucht mindestens 8 Zeichen und höchstens 72 UTF-8-Bytes und
+  darf nicht nur aus Leerzeichen bestehen.
 - Das Cookie heißt `SESSION`: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`.
   Session-IDs werden ausschließlich über Cookies übertragen.
 - Ein erfolgreicher Login wechselt eine vorhandene Session-ID. Ohne bestehende
@@ -93,9 +96,18 @@ meldet alle Benutzer ab. Mehrere Backend-Instanzen werden hier nicht unterstütz
 
 ## Grenzen und Anbindung
 
-`GET /actuator/health` bleibt öffentlich. Die übrigen fachlichen Endpunkte sind
-bis zur Umsetzung ihrer Berechtigungen gesperrt. Die Rollenanzeige im Frontend
-ersetzt keine Backend-Autorisierung.
+`GET /actuator/health` und `POST /api/login` sind öffentlich. `POST /api/scans`
+hat eine eigene Filterkette: Statt einer Anmeldung verlangt sie den Nachweis von
+nginx (Proxy-Schlüssel und Clientzertifikat). Alle übrigen
+`/api/`-Pfade verlangen eine Anmeldung; Rollen und Klassenrechte prüfen die
+Services bei jedem Aufruf mit der gespeicherten Rolle. Andere Pfade sind
+gesperrt. Fehlerantworten von Spring behalten ihren Status, etwa `415` oder
+`500`. Die Rollenanzeige im Frontend ersetzt keine Backend-Autorisierung.
+
+Fehlgeschlagene Anmeldungen werden weder gezählt noch gesperrt. BCrypt mit
+Kostenfaktor 12 verlangsamt das Ausprobieren von Passwörtern nur. Ein neues
+Passwort einer Lehrkraft beendet deren Sitzungen; ein gelöschtes Konto erhält
+beim nächsten Aufruf `401`.
 
 Browser-API-Anfragen gehen über HTTPS an den lokalen Vite-Server auf Port
 `5173`. Vite leitet `/api/` an `http://127.0.0.1:8080` weiter; Cookies bleiben
@@ -115,11 +127,11 @@ Aus dem Repository-Hauptverzeichnis, mit Java 21, Maven und laufendem Docker:
 
 ```sh
 mvn -pl backend spotless:check
-mvn -pl backend -Dtest=Issue22IntegrationTest test
+mvn -pl backend -Dtest=LoginSessionIntegrationTest test
 mvn -pl backend verify
 ```
 
-`Issue22IntegrationTest` verwendet MySQL-Testcontainers und einen echten
+`LoginSessionIntegrationTest` verwendet MySQL-Testcontainers und einen echten
 HTTP-Server. Geprüft werden beide Rollen, BCrypt, neutrale Fehler, Cookies,
 Session-ID-Wechsel, zwei Clients, gleichzeitige Logins, Inaktivität, CSRF und
 Logout. Der Ablauf wird intern über HTTP getestet; Cookie-Sicherheitsattribute

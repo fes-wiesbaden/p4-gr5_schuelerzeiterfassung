@@ -1,5 +1,4 @@
 <script setup lang="ts" generic="T extends { id: number }">
-import InputText from 'primevue/inputtext'
 import {
   computed,
   nextTick,
@@ -9,14 +8,27 @@ import {
   shallowRef,
   watch
 } from 'vue'
-import { changeData, loadData } from '@/api/client'
+import InputText from 'primevue/inputtext'
+
+import { changeData, errorText, loadData } from '@/api/client'
 import { searchableText, searchKey } from '@/api/students'
 import PageError from '@/components/PageError.vue'
 import { confirmAction } from '@/confirm'
 import { showNotice } from '@/notice'
+
+// Einträge werden unter `url` gelesen, unter `url/<id>` geändert und gelöscht
+// und unter `createUrl` angelegt (ohne Angabe ebenfalls `url`)
 const props = defineProps<{
   url: string
-  columnTitle?: string
+  title: string
+  // Einzahl für Schaltflächen und Meldungen, z. B. „Schüler“
+  entryName: string
+  // Überschrift der ersten Spalte, die `label` füllt
+  columnTitle: string
+  label: (row: T) => string
+  searchPlaceholder: string
+  // Zusätzlicher Suchtext je Zeile, z. B. die Klasse
+  searchText?: (row: T) => string
   columns?: {
     field: keyof T
     title: string
@@ -24,26 +36,34 @@ const props = defineProps<{
     // Vergleichswert für die Sortierung per Klick auf die Spaltenüberschrift
     sortValue?: (row: T) => number | string
   }[]
-  // Einzahl für Schaltflächen und Überschriften, z. B. „Schüler“
-  entryName?: string
-  // Zusätzlicher Suchtext je Zeile, z. B. die Klasse
-  searchText?: (row: T) => string
-  searchPlaceholder?: string
   // Überschrift einer Zusatzspalte, die der Slot „extra“ füllt
   extraTitle?: string
-  itemUrl?: string
   editable: boolean
   // Getrennt von „editable“: Anlegen kann fehlende Auswahldaten brauchen
   canCreate?: boolean
+  // null: Anlegen ist gerade nicht möglich, etwa ohne gewählte Klasse
   createUrl?: string | null
-  title: string
-  label: (row: T) => string
 }>()
 const emit = defineEmits<{ saved: [] }>()
 const rows = shallowRef<T[]>([])
 const query = ref('')
 const sorting = ref<{ field: string; descending: boolean }>()
 const collator = new Intl.Collator('de', { numeric: true })
+const selected = shallowRef<T>()
+const editing = ref(false)
+const busy = ref(false)
+const error = ref('')
+const loaded = ref(false)
+const loadingList = ref(true)
+// Nur ein fehlgeschlagenes Laden lässt sich durch erneutes Laden beheben
+const loadFailed = ref(false)
+let loadedUrl: string | undefined
+let loadVersion = 0
+const list = ref<HTMLElement>()
+const heading = ref<HTMLHeadingElement>()
+const editor = ref<HTMLFieldSetElement>()
+const createButton = ref<HTMLButtonElement>()
+const retryButton = ref<HTMLButtonElement>()
 
 const visibleRows = computed(() => {
   const words = searchKey(query.value)
@@ -56,10 +76,10 @@ const visibleRows = computed(() => {
     return words.every((word) => text.includes(word))
   })
   const active = sorting.value
-  const column = props.columns?.find(
-    (entry) => String(entry.field) === active?.field
-  )
   if (!active) return matches
+  const column = props.columns?.find(
+    (entry) => String(entry.field) === active.field
+  )
   const value = (row: T) =>
     column?.sortValue ? column.sortValue(row) : props.label(row)
   const sorted = [...matches].sort((a, b) => {
@@ -72,6 +92,7 @@ const visibleRows = computed(() => {
   return active.descending ? sorted.reverse() : sorted
 })
 
+// Erster Klick: Startrichtung, zweiter Klick: umgekehrt, dritter Klick: unsortiert
 function sortBy(field: string) {
   const active = sorting.value
   if (active?.field !== field) {
@@ -95,21 +116,6 @@ function sortIcon(field: string) {
   if (state === 'none') return 'pi-sort-alt'
   return state === 'ascending' ? 'pi-sort-amount-up-alt' : 'pi-sort-amount-down'
 }
-const selected = shallowRef<T>()
-const editing = ref(false)
-const busy = ref(false)
-const error = ref('')
-const loaded = ref(false)
-const loadingList = ref(true)
-let loadedUrl: string | undefined
-let loadVersion = 0
-const list = ref<HTMLElement>()
-const heading = ref<HTMLHeadingElement>()
-const editor = ref<HTMLFieldSetElement>()
-const createButton = ref<HTMLButtonElement>()
-const retryButton = ref<HTMLButtonElement>()
-// Nur ein fehlgeschlagenes Laden lässt sich durch erneutes Laden beheben
-const loadFailed = ref(false)
 
 function focusListAction() {
   const target = retryButton.value ?? createButton.value ?? heading.value
@@ -131,7 +137,7 @@ function isCurrentLoad(url: string, version: number) {
   return props.url === url && loadVersion === version
 }
 
-async function retryLoad(restoreFocus = false) {
+async function loadRows(restoreFocus = false) {
   const url = props.url
   const version = ++loadVersion
   const changed = url !== loadedUrl
@@ -169,10 +175,11 @@ watch(
   () => {
     selected.value = undefined
     editing.value = false
-    void retryLoad()
+    void loadRows()
   },
   { immediate: true }
 )
+
 async function edit(row?: T) {
   selected.value = row
   editing.value = true
@@ -181,10 +188,12 @@ async function edit(row?: T) {
   await nextTick()
   editor.value?.querySelector<HTMLInputElement>('input, select')?.focus()
 }
+
 async function save(event: Event) {
   const body = Object.fromEntries(new FormData(event.target as HTMLFormElement))
   await submit(selected.value ? 'PUT' : 'POST', body)
 }
+
 async function remove(row: T) {
   if (
     !(await confirmAction({
@@ -198,31 +207,30 @@ async function remove(row: T) {
   selected.value = row
   await submit('DELETE')
 }
+
 async function submit(method: 'POST' | 'PUT' | 'DELETE', body?: unknown) {
   if (busy.value || loadingList.value) return
+  if (method === 'POST' && props.createUrl === null) return
   const source = props.url
   const version = loadVersion
   const rowId = selected.value?.id
   const url =
-    method === 'POST'
-      ? props.createUrl
-      : (props.itemUrl ?? source) + '/' + rowId
-  if (url === null) return
+    method === 'POST' ? (props.createUrl ?? source) : `${source}/${rowId}`
   busy.value = true
   error.value = ''
   loadFailed.value = false
   let saved = false
   try {
-    await changeData(url ?? source, method, body)
+    await changeData(url, method, body)
     saved = true
     if (!isCurrentLoad(source, version)) return
     emit('saved')
     editing.value = false
     showNotice(
       method === 'DELETE'
-        ? 'Eintrag gelöscht.'
+        ? `${props.entryName} gelöscht.`
         : method === 'POST'
-          ? `${props.entryName ?? 'Eintrag'} angelegt.`
+          ? `${props.entryName} angelegt.`
           : 'Änderung gespeichert.'
     )
     if (method === 'DELETE')
@@ -233,13 +241,16 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', body?: unknown) {
     } catch {
       if (isCurrentLoad(source, version)) {
         error.value =
-          'Änderung gespeichert. Die Liste konnte nicht aktualisiert werden. Bitte erneut laden.'
+          'Änderung gespeichert. Die Liste konnte nicht aktualisiert werden. Lade sie erneut.'
         loadFailed.value = true
       }
     }
-  } catch (e) {
+  } catch (failure) {
     if (isCurrentLoad(source, version)) {
-      error.value = e instanceof Error ? e.message : 'Server nicht erreichbar.'
+      error.value = errorText(
+        failure,
+        'Die Änderung ist fehlgeschlagen. Prüfe die Verbindung.'
+      )
     }
   } finally {
     busy.value = false
@@ -247,8 +258,9 @@ async function submit(method: 'POST' | 'PUT' | 'DELETE', body?: unknown) {
   await nextTick()
   if (saved && isCurrentLoad(source, version) && !error.value) focusListAction()
 }
+
 function refreshAfterCommand() {
-  if (!editing.value && !busy.value) void retryLoad()
+  if (!editing.value && !busy.value) void loadRows()
 }
 
 onMounted(() =>
@@ -258,6 +270,7 @@ onUnmounted(() =>
   window.removeEventListener('management:changed', refreshAfterCommand)
 )
 </script>
+
 <template>
   <section ref="list">
     <header class="list-heading">
@@ -270,7 +283,7 @@ onUnmounted(() =>
         @click="edit()"
       >
         <i class="pi pi-plus" aria-hidden="true" />
-        {{ entryName ? entryName + ' anlegen' : 'Neu anlegen' }}
+        {{ entryName }} anlegen
       </button>
     </header>
 
@@ -279,7 +292,7 @@ onUnmounted(() =>
         v-if="!editing && loadFailed"
         ref="retryButton"
         :disabled="busy || loadingList"
-        @click="retryLoad(true)"
+        @click="loadRows(true)"
       >
         Erneut versuchen
       </button>
@@ -287,14 +300,11 @@ onUnmounted(() =>
     <fieldset v-if="editing" ref="editor" :disabled="busy">
       <legend>
         {{
-          selected
-            ? label(selected) + ' bearbeiten'
-            : entryName
-              ? entryName + ' anlegen'
-              : 'Neuer Eintrag'
+          selected ? label(selected) + ' bearbeiten' : entryName + ' anlegen'
         }}
       </legend>
-      <form @submit.prevent="save">
+      <!-- Meldet der Browser ein Feld, gehört die alte Serverfehlermeldung nicht daneben -->
+      <form @submit.prevent="save" @invalid.capture="error = ''">
         <slot name="form" :row="selected" />
         <div class="form-actions">
           <button
@@ -316,8 +326,8 @@ onUnmounted(() =>
           <InputText
             v-model="query"
             type="search"
-            :aria-label="searchPlaceholder ?? 'Liste durchsuchen'"
-            :placeholder="searchPlaceholder ?? 'Liste durchsuchen'"
+            :aria-label="searchPlaceholder"
+            :placeholder="searchPlaceholder"
           />
         </label>
       </div>
@@ -343,7 +353,7 @@ onUnmounted(() =>
                 <tr>
                   <th scope="col" :aria-sort="sortState('label')">
                     <button type="button" class="sort" @click="sortBy('label')">
-                      {{ columnTitle ?? 'Bezeichnung' }}
+                      {{ columnTitle }}
                       <i
                         class="pi"
                         :class="sortIcon('label')"
@@ -385,19 +395,9 @@ onUnmounted(() =>
               </thead>
               <tbody>
                 <tr v-for="row in visibleRows" :key="row.id">
-                  <component
-                    :is="
-                      columns?.length || editable || extraTitle ? 'th' : 'td'
-                    "
-                    :scope="
-                      columns?.length || editable || extraTitle
-                        ? 'row'
-                        : undefined
-                    "
-                    class="entry-name"
-                  >
+                  <th scope="row" class="entry-name">
                     <slot name="name" :row="row">{{ label(row) }}</slot>
-                  </component>
+                  </th>
                   <td
                     v-for="column in columns"
                     :key="String(column.field)"
@@ -452,8 +452,6 @@ section {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-
-  padding-bottom: 0;
   margin-bottom: 1.4rem;
 }
 h1 {
@@ -601,8 +599,11 @@ td {
   text-align: left;
   padding: 0.85rem 0.55rem;
   border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
 thead th {
+  /* Spaltenköpfe brechen nur zwischen zwei Wörtern um */
+  overflow-wrap: normal;
   background: var(--paper);
   font-size: 0.83rem;
   color: var(--muted);
@@ -613,6 +614,8 @@ tbody .entry-name {
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  /* Klassenkürzel und Summen nicht mitten im Wort trennen */
+  overflow-wrap: normal;
 }
 .actions {
   text-align: right;
@@ -668,10 +671,6 @@ form :deep(select) {
 }
 form :deep(label) {
   min-width: 0;
-}
-th,
-td {
-  overflow-wrap: anywhere;
 }
 tbody tr:last-child th,
 tbody tr:last-child td {
@@ -731,9 +730,6 @@ tbody tr:last-child td {
   .actions button {
     background: var(--accent-soft);
     padding: 0.5rem 0.75rem;
-  }
-  .actions span {
-    display: inline;
   }
   .form-actions > button {
     flex: 1;

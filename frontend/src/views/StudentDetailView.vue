@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import {
   computed,
   defineAsyncComponent,
@@ -11,17 +10,16 @@ import {
 } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
-import { changeData, getJson, loadData } from '@/api/client'
-import {
-  formatAbsenceTotals,
-  type Student,
-  type StudentClass
-} from '@/api/students'
-import { formatDate } from '@/dateTime'
-import { confirmAction } from '@/confirm'
-import { showNotice } from '@/notice'
+
+import { loadClasses, type SchoolClass } from '@/api/attendance'
+import { changeData, errorText, getJson, loadData } from '@/api/client'
+import { formatAbsenceTotals, personLabel, type Student } from '@/api/students'
+import PageError from '@/components/PageError.vue'
 import StudentFormFields from '@/components/StudentFormFields.vue'
 import StudentRfidCards from '@/components/StudentRfidCards.vue'
+import { confirmAction } from '@/confirm'
+import { formatDate } from '@/dateTime'
+import { showNotice } from '@/notice'
 import { useAuthStore } from '@/stores/auth'
 
 const StudentAttendanceHistory = defineAsyncComponent(
@@ -33,7 +31,7 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const student = ref<Student>()
-const schoolClass = ref<StudentClass>()
+const schoolClass = ref<SchoolClass>()
 const staffId = ref<number>()
 const loading = ref(true)
 const editing = ref(false)
@@ -70,6 +68,13 @@ const returnTo = computed(() =>
               : {}
         }
 )
+// Die Historie öffnet den Tag aus der Live-Ansicht oder eine verlinkte Woche,
+// etwa aus dem Stundenplan oder von Klassenlotse
+const historyDate = computed(() => {
+  const { datum, woche } = route.query
+  if (typeof datum === 'string') return datum
+  return typeof woche === 'string' ? woche : undefined
+})
 
 watch(
   () => props.studentId,
@@ -85,7 +90,7 @@ watch(
     actionError.value = ''
     loading.value = true
     if (!Number.isSafeInteger(id) || id < 1) {
-      error.value = 'Schüler nicht gefunden.'
+      error.value = 'Schüler nicht gefunden oder kein Zugriff.'
       loading.value = false
       return
     }
@@ -99,7 +104,7 @@ watch(
       if (!response.ok) throw new Error()
       const data: Student = await response.json()
       const [classes, currentStaffId] = await Promise.all([
-        loadData<StudentClass[]>('/api/classes'),
+        loadClasses(),
         auth.isAdmin ? undefined : loadData<number>('/api/staff-id')
       ])
       if (!current) return
@@ -179,10 +184,12 @@ async function save(event: Event) {
         await closeEditor()
       }
     }
-  } catch (e) {
+  } catch (failure) {
     if (props.studentId === id) {
-      actionError.value =
-        e instanceof Error ? e.message : 'Speichern fehlgeschlagen.'
+      actionError.value = errorText(
+        failure,
+        'Speichern fehlgeschlagen. Prüfe die Verbindung.'
+      )
     }
   } finally {
     if (props.studentId === id) busy.value = false
@@ -195,7 +202,7 @@ async function remove() {
   if (!data || data.id !== id || !canManage.value || busy.value) return
   if (
     !(await confirmAction({
-      title: `${data.firstName} ${data.lastName} löschen?`,
+      title: `${personLabel(data)} löschen?`,
       message:
         'Der Schüler wird dauerhaft gelöscht. Das ist nur möglich, solange keine Anwesenheitsdaten vorliegen.',
       confirmLabel: 'Löschen',
@@ -208,17 +215,20 @@ async function remove() {
   actionError.value = ''
   try {
     await changeData(`/api/students/${id}`, 'DELETE')
-    showNotice(`${data.firstName} ${data.lastName} wurde gelöscht.`)
     if (props.studentId === id) {
       await router.replace({
         name: 'schueler',
         query: { klasse: data.classId }
       })
     }
-  } catch (e) {
+    // Erst nach dem Seitenwechsel, denn der schließt ältere Meldungen
+    showNotice(`${personLabel(data)} gelöscht.`)
+  } catch (failure) {
     if (props.studentId === id) {
-      actionError.value =
-        e instanceof Error ? e.message : 'Löschen fehlgeschlagen.'
+      actionError.value = errorText(
+        failure,
+        'Löschen fehlgeschlagen. Prüfe die Verbindung.'
+      )
     }
   } finally {
     if (props.studentId === id) busy.value = false
@@ -228,7 +238,7 @@ async function remove() {
 
 <template>
   <section class="student-detail">
-    <RouterLink class="back" :to="returnTo">
+    <RouterLink class="back-link" :to="returnTo">
       <i class="pi pi-arrow-left" aria-hidden="true" />
       {{
         fromLive
@@ -308,37 +318,23 @@ async function remove() {
             </dd>
           </div>
         </dl>
-        <p
-          v-if="student.unexcusedPartialMinutes !== undefined"
-          class="certificate-note"
-        >
+        <p class="certificate-note">
           Teilweise gefehlt (ohne ganze Fehltage):
           {{ student.unexcusedPartialMinutes }} Min. unentschuldigt ·
-          {{ student.excusedPartialMinutes ?? 0 }} Min. entschuldigt. Je volle
-          45 Minuten zählt eine Stunde, der Rest verfällt nicht, sondern wird
+          {{ student.excusedPartialMinutes }} Min. entschuldigt. Je volle 45
+          Minuten zählt eine Stunde, der Rest verfällt nicht, sondern wird
           weiter gesammelt. Ganze Fehltage zählen nur als Tag, nicht zusätzlich
           als Stunden.
         </p>
       </section>
 
       <StudentAttendanceHistory
-        :key="student.id"
         :student-id="student.id"
         :revision="attendanceRevision"
-        :initial-date="
-          typeof route.query.datum === 'string'
-            ? route.query.datum
-            : typeof route.query.woche === 'string'
-              ? route.query.woche
-              : undefined
-        "
+        :initial-date="historyDate"
         @corrected="reloadStudent"
       />
-      <StudentRfidCards
-        v-if="auth.isAdmin"
-        :key="student.id"
-        :student-id="student.id"
-      />
+      <StudentRfidCards v-if="auth.isAdmin" :student-id="student.id" />
     </template>
   </section>
 </template>
@@ -348,15 +344,6 @@ async function remove() {
   display: grid;
   gap: 22px;
   min-width: 0;
-}
-
-.back {
-  display: inline-flex;
-  width: fit-content;
-  align-items: center;
-  gap: 8px;
-  color: var(--accent-ink);
-  text-underline-offset: 3px;
 }
 
 .profile-header,

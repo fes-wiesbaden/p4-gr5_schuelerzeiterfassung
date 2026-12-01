@@ -24,13 +24,16 @@ public class RetentionJobs {
     this.retention = retention;
   }
 
-  /** Löscht stündlich alte Rohscans und protokolliert das Ergebnis */
+  /**
+   * Löscht stündlich alte Rohscans und protokolliert das Ergebnis. Bei einem Fehler steht nur die
+   * Fehlerart im Log, weil Fehlermeldungen Kartenkennungen enthalten könnten
+   */
   @Scheduled(cron = "0 0 * * * *", zone = "UTC")
   public void deleteRawScans() {
     try {
       LOG.info("RAW_SCAN_RETENTION deleted={}", retention.deleteRawScans());
     } catch (RuntimeException failure) {
-      LOG.error("RAW_SCAN_RETENTION_FAILED");
+      LOG.error("RAW_SCAN_RETENTION_FAILED type={}", failure.getClass().getSimpleName());
     }
   }
 
@@ -40,7 +43,7 @@ public class RetentionJobs {
     try {
       LOG.info("HISTORY_RETENTION deletedAudits={}", retention.deleteHistory());
     } catch (RuntimeException failure) {
-      LOG.error("HISTORY_RETENTION_FAILED");
+      LOG.error("HISTORY_RETENTION_FAILED type={}", failure.getClass().getSimpleName());
     }
   }
 }

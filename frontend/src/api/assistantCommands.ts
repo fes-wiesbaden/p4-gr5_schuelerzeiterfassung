@@ -1,7 +1,17 @@
 import type { RouteLocationRaw } from 'vue-router'
-import { berlinInstant, STATUS_LABELS, type DailyStudent } from './attendance'
+
+import { berlinInstant, formatDate, formatTime } from '@/dateTime'
+import {
+  loadClassAttendance,
+  loadClasses,
+  STATUS_LABELS,
+  type DailyStudent,
+  type SchoolClass
+} from './attendance'
+import { loadAttendanceWeek } from './attendanceHistory'
 import { changeData, loadData } from './client'
 import {
+  accountsResetText,
   addBlock,
   addSlot,
   assignBlock,
@@ -9,7 +19,6 @@ import {
   createBlockPlan,
   createTimetable,
   deleteSlot,
-  formatTime,
   loadClassWeek,
   loadOverview,
   resetAccounts,
@@ -25,12 +34,8 @@ import {
   formatAbsenceTotals,
   normalizeName,
   personLabel,
-  studentLabel,
-  type Student,
-  type StudentClass
+  type Student
 } from './students'
-import { formatDate } from '@/dateTime'
-import { loadAttendanceWeek } from './attendanceHistory'
 
 export type CommandHint = { key: string; fields: Record<string, string | null> }
 export type CommandResult = {
@@ -38,7 +43,6 @@ export type CommandResult = {
   link?: { label: string; to: RouteLocationRaw }
 }
 export type Values = Record<string, string>
-type ClassRecord = StudentClass & { blockPlanId: number; timetableId: number }
 type NamedOption = { id: number; name: string }
 type Teacher = {
   id: number
@@ -54,12 +58,14 @@ export type Field = {
   kind: 'text' | 'date' | 'time' | 'number' | 'secret' | 'choice'
   options?: (context: CommandContext, values: Values) => Choice[]
   length?: number
+  // Mindestlänge, etwa für das Startpasswort
+  minLength?: number
   // Darf leer bleiben, etwa der Vorname einer Lehrkraft
   optional?: boolean
 }
 export type Choice = { value: string; label: string; aliases?: string[] }
 export type CommandContext = {
-  classes: ClassRecord[]
+  classes: SchoolClass[]
   students: Student[]
   staffId: number | null
   plans: NamedOption[]
@@ -116,13 +122,13 @@ const cls = (managed = false) =>
       .filter((c) => !managed || ctx.admin || c.classTeacherId === ctx.staffId)
       .map((c) => ({ value: String(c.id), label: c.classCode }))
   )
-const student = choice('studentName', 'Schüler oder Schülerin', (ctx, values) =>
+const student = choice('studentName', 'Schüler', (ctx, values) =>
   ctx.students
     .filter((item) => item.classId === Number(values.classCode))
     .map((item) => ({
       value: String(item.id),
-      label: `${studentLabel(item)} · ${formatDate(item.birthDate)}`,
-      aliases: [studentLabel(item), `${item.firstName} ${item.lastName}`]
+      label: `${personLabel(item)} · ${formatDate(item.birthDate)}`,
+      aliases: [personLabel(item), `${item.firstName} ${item.lastName}`]
     }))
 )
 const names = [text('firstName', 'Vorname'), text('lastName', 'Nachname')]
@@ -135,8 +141,13 @@ const attendanceDate = date('date', 'Datum')
 const period = [date('date', 'Beginn'), date('endDate', 'Ende')]
 const startsAt = time('startsAt', 'Beginn')
 const endsAt = time('endsAt', 'Ende')
+// Das Modell nennt den Status als Enum, etwa MIT_ATTEST_ENTSCHULDIGT
 const status = choice('status', 'Neuer Status', () =>
-  Object.entries(STATUS_LABELS).map(([value, label]) => ({ value, label }))
+  Object.entries(STATUS_LABELS).map(([value, label]) => ({
+    value,
+    label,
+    aliases: [value]
+  }))
 )
 const weekday = choice('weekday', 'Wochentag', () =>
   WEEKDAYS.map((day) => ({ value: day.value, label: day.label }))
@@ -334,9 +345,7 @@ export const commands: Record<string, Definition> = {
     needs: ['classes'],
     read: true,
     run: async (v, ctx) => {
-      const records = await loadData<DailyStudent[]>(
-        `${classPath(v)}/attendance?date=${encodeURIComponent(v.date!)}`
-      )
+      const records = await loadClassAttendance(Number(v.classCode), v.date!)
       return {
         text: `${currentClass(v, ctx).classCode} · ${formatDate(v.date!)}\n${attendanceSummary(records)}`,
         link: {
@@ -382,8 +391,7 @@ export const commands: Record<string, Definition> = {
         return `${WEEKDAYS[index]?.label} ${formatDate(day.date)}: ${lessons.join(', ') || 'kein Unterricht'}`
       })
       return {
-        text: `${currentClass(v, ctx).classCode}
-${text.join('\n')}`,
+        text: `${currentClass(v, ctx).classCode}\n${text.join('\n')}`,
         link: {
           label: 'Wochenstundenplan öffnen',
           to: { name: 'planung', query: { klasse: v.classCode, datum: v.date } }
@@ -411,8 +419,7 @@ ${text.join('\n')}`,
           return `${formatDate(day.date)} · ${detail}`
         })
       return {
-        text: `${person.firstName} ${person.lastName}
-${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
+        text: `${person.firstName} ${person.lastName}\n${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
         link: {
           label: 'Schülerprofil mit dieser Woche öffnen',
           to: {
@@ -440,19 +447,14 @@ ${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
     title: 'Schülerstammdaten ändern',
     fields: [cls(true), student, ...studentDetails],
     needs: ['classes', 'staff', 'students'],
-    run: (v, ctx) => {
-      const current = currentStudent(v, ctx)
-      return write(
+    // Das Formular füllt die bisherigen Stammdaten vor; alle Felder sind Pflicht
+    run: (v) =>
+      write(
         studentPath(v),
         'PUT',
-        {
-          firstName: v.firstName || current.firstName,
-          lastName: v.lastName || current.lastName,
-          birthDate: v.birthDate || current.birthDate
-        },
+        { ...details(v), birthDate: v.birthDate },
         'Schülerstammdaten gespeichert.'
       )
-    }
   },
   delete_student: {
     title: 'Schüler löschen',
@@ -476,7 +478,7 @@ ${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
     'manual-absence-minutes',
     (v) => ({
       minutes: Number(v.minutes),
-      note: String(v.note ?? '').trim(),
+      note: (v.note ?? '').trim(),
       requestId: v.requestId
     }),
     'Fehlminuten gebucht.'
@@ -575,7 +577,12 @@ ${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
     note: 'Die Fehlzeitenkonten aller Schüler dieser Klasse werden zurückgesetzt.',
     run: async (v, ctx) =>
       result(
-        `${await resetAccounts(Number(v.classCode), currentClass(v, ctx).blockPlanId)} Fehlzeitenkonten zurückgesetzt.`
+        accountsResetText(
+          await resetAccounts(
+            Number(v.classCode),
+            currentClass(v, ctx).blockPlanId
+          )
+        )
       )
   },
   create_timetable: {
@@ -694,7 +701,13 @@ ${entries.join('\n') || 'Für diese Woche liegen keine Tagesdaten vor.'}`,
     fields: [
       ...teacherNames,
       text('username', 'Benutzername'),
-      { key: 'password', label: 'Startpasswort', kind: 'secret', length: 72 }
+      {
+        key: 'password',
+        label: 'Startpasswort (mindestens 8 Zeichen)',
+        kind: 'secret',
+        length: 72,
+        minLength: 8
+      }
     ],
     needs: [],
     run: (v) =>
@@ -790,9 +803,7 @@ export async function loadCommandContext(
   const needs = new Set(definition.needs)
   const [classes, students, staffId, options, planning, rooms, teachers] =
     await Promise.all([
-      needs.has('classes')
-        ? loadData<ClassRecord[]>('/api/classes', signal)
-        : [],
+      needs.has('classes') ? loadClasses(signal) : [],
       needs.has('students') ? loadData<Student[]>('/api/students', signal) : [],
       needs.has('staff') && !admin
         ? loadData<number>('/api/staff-id', signal)
@@ -838,7 +849,7 @@ export function fillCommand(
   ctx: CommandContext
 ) {
   const values: Values = {}
-  // Eindeutige Personen können anhand des Namens ihrer zugänglichen Klasse zugeordnet werden.
+  // Eindeutige Personen können anhand des Namens ihrer zugänglichen Klasse zugeordnet werden
   if (!hint.classCode && hint.studentName) {
     const classId = classOfNamedStudent(ctx.students, hint.studentName)
     const found = ctx.classes.find((c) => c.id === classId)

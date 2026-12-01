@@ -40,8 +40,9 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Stellt Administratoren die Stunden- und Blockplanung bereit. Den Planwechsel einer Klasse darf
- * auch deren Klassenleitung auslösen
+ * Stellt die Stunden- und Blockplanung bereit. Pläne anlegen und ändern dürfen nur Administratoren;
+ * den Planwechsel einer Klasse darf auch ihre Klassenleitung auslösen. Wochenplan, Schuljahr und
+ * Unterrichtsausfall stehen jeder Lehrkraft mit Zugriff auf die Klasse zur Verfügung
  */
 @RestController
 @RequestMapping("/api/planning")
@@ -56,7 +57,6 @@ public class PlanningController {
 
   private final TimetableImportService imports;
 
-  /** Übernimmt die Services für Übersicht, Stundenpläne, Blockpläne und Klassen */
   public PlanningController(
       PlanningService planning,
       TimetableService timetables,
@@ -76,7 +76,7 @@ public class PlanningController {
     return planning.read();
   }
 
-  /** Liefert die Kalenderwoche einer zugänglichen Klasse. */
+  /** Liefert die Kalenderwoche einer zugänglichen Klasse */
   @GetMapping("/classes/{classId}/week")
   public List<WeekDay> week(
       @PathVariable Long classId,
@@ -84,7 +84,7 @@ public class PlanningController {
     return planning.readWeek(classId, date);
   }
 
-  /** Liefert Schuljahr und Unterrichtsblöcke einer zugänglichen Klasse. */
+  /** Liefert Schuljahr und Unterrichtsblöcke einer zugänglichen Klasse */
   @GetMapping("/classes/{classId}/schedule")
   public ClassSchedule schedule(@PathVariable Long classId) {
     return planning.readSchedule(classId);

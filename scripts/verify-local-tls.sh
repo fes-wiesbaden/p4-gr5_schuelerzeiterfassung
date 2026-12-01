@@ -3,6 +3,8 @@ set -eu
 
 env_file="${1:-.env}"
 tls_host=$(awk -F= '$1 == "TLS_HOST" { print $2; exit }' "$env_file")
+# Wie compose.yaml, wenn TLS_HOST in der .env fehlt
+tls_host="${tls_host:-127.0.0.1}"
 ca_file=.local/tls/ca.crt
 server_certificate=.local/tls/server.crt
 client_ca_file=.local/tls/terminal-client-ca.crt
@@ -23,7 +25,7 @@ scan_url="https://$tls_host:8444/api/scans"
 without_certificate=$(curl --silent --show-error --cacert "$ca_file" \
   --header 'Content-Type: application/json' --data '{' "$scan_url")
 if ! printf '%s' "$without_certificate" | grep -Fq 'No required SSL certificate was sent'; then
-  echo 'Expected nginx to reject the request without a client certificate' >&2
+  echo 'nginx hat die Anfrage ohne Clientzertifikat nicht abgelehnt.' >&2
   exit 1
 fi
 
@@ -32,17 +34,17 @@ with_certificate=$(curl --silent --show-error --cacert "$ca_file" \
   --header 'Content-Type: application/json' --data '{' --write-out '\n%{http_code}' "$scan_url")
 if [ "$with_certificate" != '{"code":"SCAN_REJECTED"}
 400' ]; then
-  echo 'Expected the backend to reject malformed JSON after nginx mTLS' >&2
+  echo 'Das Backend hat ungültiges JSON nach der mTLS-Prüfung nicht mit SCAN_REJECTED abgelehnt.' >&2
   exit 1
 fi
 
 if curl --connect-timeout 2 --fail --silent "http://$tls_host:5173/" >/dev/null; then
-  echo 'HTTP unexpectedly reachable' >&2
+  echo 'Die Weboberfläche ist unerwartet ohne HTTPS erreichbar.' >&2
   exit 1
 fi
 
 mysql_port=$(docker compose --env-file "$env_file" port mysql 3306)
 if [ "$mysql_port" != "127.0.0.1:3306" ]; then
-  echo 'MySQL must be published exclusively on 127.0.0.1:3306' >&2
+  echo 'MySQL darf nur auf 127.0.0.1:3306 erreichbar sein.' >&2
   exit 1
 fi

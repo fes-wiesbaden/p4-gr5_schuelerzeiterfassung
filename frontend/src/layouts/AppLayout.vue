@@ -5,8 +5,8 @@ import Button from 'primevue/button'
 
 import AttendanceAssistant from '@/components/AttendanceAssistant.vue'
 import PageError, { pageErrorTarget } from '@/components/PageError.vue'
-import { useAuthStore } from '@/stores/auth'
 import { clearNotice, notice } from '@/notice'
+import { useAuthStore } from '@/stores/auth'
 import { administrationNavItems, mainNavItems } from './navigation'
 
 const auth = useAuthStore()
@@ -33,6 +33,8 @@ const roleLabel = computed(() => {
 watch(
   () => route.path,
   async () => {
+    // Eine Erfolgsmeldung gehört zur Seite, auf der sie entstand
+    clearNotice()
     sidebarOpen.value = false
     await nextTick()
     if (!pageErrors.value?.contains(document.activeElement)) {
@@ -41,6 +43,8 @@ watch(
   }
 )
 
+// Markiert den Navigationspunkt der aktuellen Seite. Unterseiten wie ein
+// Schülerprofil markieren ihren Bereich als „location“
 function currentSection(routeName: string) {
   if (route.name === routeName) return 'page'
   if (routeName === 'schueler' && route.name === 'schueler-detail')
@@ -152,7 +156,6 @@ function handleSidebarKeydown(event: KeyboardEvent) {
                     'app-nav__link--active': currentSection(item.routeName)
                   }"
                   :aria-current="currentSection(item.routeName)"
-                  active-class="app-nav__link--active"
                 >
                   <i class="pi" :class="item.icon" aria-hidden="true" />
                   <span>{{ item.label }}</span>
@@ -207,10 +210,10 @@ function handleSidebarKeydown(event: KeyboardEvent) {
   margin: 0;
   transform: translateX(-50%);
   padding: 10px 12px 10px 14px;
-  border: 1px solid #bfe8cc;
+  border: 1px solid var(--success-line);
   border-radius: 10px;
-  background: #e7f6ec;
-  color: #14602f;
+  background: var(--success-soft);
+  color: var(--success);
   font-weight: 600;
   box-shadow: 0 6px 18px rgb(38 29 52 / 0.08);
 }
@@ -366,6 +369,12 @@ function handleSidebarKeydown(event: KeyboardEvent) {
   color: var(--muted);
   font-size: 0.75rem;
   font-weight: 650;
+}
+
+/* Der Hauptbereich erhält den Fokus nach einem Seitenwechsel nur, damit
+   Screenreader dort weiterlesen; ein Rahmen um die ganze Seite hilft nicht */
+.app-content:focus {
+  outline: none;
 }
 
 .app-content {

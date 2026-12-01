@@ -124,8 +124,8 @@ onUnmounted(() => setConfirmHost(false))
 }
 
 .confirm .confirm__ok--danger {
-  border-color: #a3323c;
-  background: #a3323c;
+  border-color: var(--danger-strong);
+  background: var(--danger-strong);
 }
 
 .confirm .confirm__ok--danger:hover {

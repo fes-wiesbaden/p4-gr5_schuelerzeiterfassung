@@ -10,20 +10,23 @@ import org.springframework.transaction.annotation.Transactional;
 public class TerminalIdentityService {
   private final TerminalRepository terminals;
 
-  /** Übernimmt das Repository für die Raumzuordnung */
   public TerminalIdentityService(TerminalRepository terminals) {
     this.terminals = terminals;
   }
 
-  /** Vergleicht die gemeldete Terminalnummer mit dem Zertifikat und liest die Raum-ID */
+  /**
+   * Vergleicht die gemeldete Terminalnummer mit dem Zertifikat und liest die Raum-ID. Eine Nummer,
+   * die nicht zum Zertifikat passt, steht im Scan selbst; er wird endgültig abgelehnt
+   * (SCAN_REJECTED). Fehlt nur das Terminal in der Datenbank, hilft ein späterer Versuch
+   * (TERMINAL_NOT_VERIFIED)
+   */
   @Transactional
   public Long resolveRoom(String verifiedSubject, int terminalId) {
     if (terminalId <= 0 || !("CN=terminal-" + terminalId).equals(verifiedSubject)) {
       throw new AccessDeniedException("SCAN_REJECTED");
     }
-
     return terminals
         .findRoomId(terminalId)
-        .orElseThrow(() -> new AccessDeniedException("SCAN_REJECTED"));
+        .orElseThrow(() -> new AccessDeniedException("TERMINAL_NOT_VERIFIED"));
   }
 }

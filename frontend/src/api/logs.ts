@@ -1,5 +1,4 @@
 import { loadData } from './client'
-import { BERLIN } from './attendance'
 
 export interface RawScanEntry {
   scanId: string
@@ -10,7 +9,10 @@ export interface RawScanEntry {
 
 export interface AuditEntry {
   id: number
+  // Zeitpunkt, ab dem die Änderung wirkt
   occurredAt: string
+  // Zeitpunkt, an dem die Änderung gebucht wurde
+  recordedAt: string
   eventType: AuditEventType
   student: string
   classCode: string
@@ -27,7 +29,9 @@ export interface LogPage<T> {
   total: number
 }
 
-// Ereignistypen wie im Backend-Enum AuditEventType
+// Ereignistypen wie im Backend-Enum AuditEventType. Das Backend sortiert die
+// Spalte „Ereignis“ alphabetisch nach diesen Texten (LogRepository.AUDIT_SORT);
+// ein geänderter Text braucht dort die passende Reihenfolge
 export const EVENT_LABELS = {
   SCAN: 'Scan',
   STATUS_CHANGE: 'Statuskorrektur',
@@ -49,12 +53,4 @@ export function loadLogPage<T>(
     if (value !== '') query.set(key, String(value))
   }
   return loadData(`/api/logs/${kind}?${query}`)
-}
-
-export function formatDateTime(at: string): string {
-  return new Intl.DateTimeFormat('de-DE', {
-    timeZone: BERLIN,
-    dateStyle: 'medium',
-    timeStyle: 'medium'
-  }).format(new Date(at))
 }

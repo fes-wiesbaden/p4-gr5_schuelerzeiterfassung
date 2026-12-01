@@ -3,7 +3,6 @@ package de.feswiesbaden.terminal.transport;
 import de.feswiesbaden.terminal.model.Scan;
 import de.feswiesbaden.terminal.queue.ScanQueue;
 import java.io.IOException;
-import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -53,7 +52,7 @@ public final class DeliveryWorker implements AutoCloseable {
    */
   private void drain() {
     try {
-      for (Scan scan : List.copyOf(queue.pending())) {
+      for (Scan scan : queue.pending()) {
         SendResult ergebnis = sender.send(scan);
 
         if (ergebnis.isFinal()) {
@@ -67,7 +66,7 @@ public final class DeliveryWorker implements AutoCloseable {
         }
       }
     } catch (IOException pufferKaputt) {
-      System.err.println("Warteschlange nicht lesbar: LOCAL_STORAGE_FAILED");
+      System.err.println("Warteschlange nicht lesbar oder schreibbar: LOCAL_STORAGE_FAILED");
     }
   }
 

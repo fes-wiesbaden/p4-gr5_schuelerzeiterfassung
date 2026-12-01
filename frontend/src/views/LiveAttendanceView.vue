@@ -1,37 +1,42 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 
 import {
   STATUS_HINTS,
   STATUS_LABELS,
-  berlinDate,
-  berlinTime,
-  berlinInstant,
+  correctStatus,
+  loadClassAttendance,
   loadClasses,
-  todayInBerlin,
-  type SchoolClass,
-  type CurrentClass,
+  loadCurrentClass,
+  type AttendanceStatus,
   type DailyStudent,
-  type AttendanceStatus
+  type SchoolClass
 } from '@/api/attendance'
-import { loadData, postJson } from '@/api/client'
-import GermanDateInput from '@/components/GermanDateInput.vue'
-import GermanTimeInput from '@/components/GermanTimeInput.vue'
-import { formatDate, timePattern, toCalendarDate, toIsoDate } from '@/dateTime'
-import {
-  expectOk,
-  formatTime,
-  loadClassWeek,
-  type ClassWeekDay
-} from '@/api/planning'
-import { showNotice } from '@/notice'
+import { errorText } from '@/api/client'
+import { loadClassWeek, type ClassWeekDay } from '@/api/planning'
+import { personLabel } from '@/api/students'
 import AppDataTable, {
   type DataTableColumn
 } from '@/components/AppDataTable.vue'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
+import {
+  addDays,
+  berlinDate,
+  berlinInstant,
+  berlinTime,
+  formatDate,
+  formatTime,
+  isClockTime,
+  toCalendarDate,
+  todayInBerlin
+} from '@/dateTime'
+import { confirmLateExcuse, isExcusingStatus } from '@/excuseDeadline'
+import { showNotice } from '@/notice'
 
 type AttendanceRow = DailyStudent & { name: string }
 type Draft = {
@@ -42,23 +47,27 @@ type Draft = {
 }
 
 const route = useRoute()
+const router = useRouter()
 const today = ref(todayInBerlin())
 const selectedDate = ref(today.value)
+// Tag der angezeigten Liste; weicht während des Ladens vom gewählten Tag ab
 const displayedDate = ref('')
+// Ein bewusst gewählter früherer Tag; sonst folgt die Ansicht dem heutigen Tag
+let historySelection = false
 const selectedClass = ref<number>()
 const classes = ref<SchoolClass[]>([])
 const rows = ref<AttendanceRow[] | null>(null)
 const classLoading = ref(true)
 const classError = ref(false)
 const dayLoading = ref(false)
-const dayError = ref(false)
+const dayError = ref('')
+// Serveruhrzeit der letzten erfolgreichen Abfrage
 const lastUpdated = ref('')
 const correctionError = ref('')
 const drafts = reactive<Record<number, Draft>>({})
 const validDate = computed(() =>
   Boolean(selectedDate.value && selectedDate.value <= today.value)
 )
-const clockTime = new RegExp(`^${timePattern}$`)
 let clockOffset = 0
 
 const columns: DataTableColumn<AttendanceRow>[] = [
@@ -127,7 +136,6 @@ async function loadLessons() {
   }
 }
 
-const currentTime = ref('')
 const lessonInfo = computed(() => {
   const planned = lessons.value
   if (!planned) return ''
@@ -143,8 +151,8 @@ const lessonInfo = computed(() => {
       .filter(Boolean)
       .join(' · ')
   const span = `Unterricht ${formatTime(plan[0]!.startsAt)}–${formatTime(plan.at(-1)!.endsAt)} Uhr`
-  if (!isToday.value || !currentTime.value) return span
-  const now = currentTime.value
+  if (!isToday.value || !lastUpdated.value) return span
+  const now = lastUpdated.value
   const running = plan.find(
     (lesson) =>
       formatTime(lesson.startsAt) <= now && now < formatTime(lesson.endsAt)
@@ -157,11 +165,8 @@ const lessonInfo = computed(() => {
 })
 
 function shiftDay(days: number) {
-  const date = toCalendarDate(selectedDate.value)
-  if (!date) return
-  date.setDate(date.getDate() + days)
-  const next = toIsoDate(date)
-  if (next <= today.value) selectDate(next)
+  const next = addDays(selectedDate.value, days)
+  if (next && next <= today.value) selectDate(next)
 }
 
 const classRequest = new AbortController()
@@ -173,13 +178,10 @@ function serverNow() {
   return new Date(Date.now() + clockOffset)
 }
 
-function hasPresence(row: AttendanceRow) {
-  return row.wasPresent || row.status === 'ANWESEND'
-}
-
 // „Abwesend“ bleibt wählbar, solange kein Kartenscan die Anwesenheit belegt
-function canChoose(row: AttendanceRow, status: AttendanceStatus) {
-  return status !== 'ABWESEND' || !hasPresence(row) || row.canMarkAbsent
+function canChoose(entry: DailyStudent, status: AttendanceStatus) {
+  const present = entry.wasPresent || entry.status === 'ANWESEND'
+  return status !== 'ABWESEND' || !present || entry.canMarkAbsent
 }
 
 function partialMinutes(row: AttendanceRow) {
@@ -190,6 +192,16 @@ function clearDrafts() {
   for (const id of Object.keys(drafts)) delete drafts[Number(id)]
 }
 
+// Datum aus der Adresse, sofern gültig und nicht in der Zukunft, sonst heute
+function dateFromRoute() {
+  const { datum } = route.query
+  return typeof datum === 'string' &&
+    datum <= today.value &&
+    toCalendarDate(datum)
+    ? datum
+    : today.value
+}
+
 async function fetchClasses() {
   if (initializing) return
   initializing = true
@@ -197,24 +209,15 @@ async function fetchClasses() {
   try {
     const [visible, current] = await Promise.all([
       loadClasses(classRequest.signal),
-      loadData<CurrentClass>(
-        '/api/attendance/current-class',
-        classRequest.signal
-      )
+      loadCurrentClass(classRequest.signal)
     ])
     if (classRequest.signal.aborted) return
     clockOffset = Date.parse(current.serverTime) - Date.now()
     today.value = berlinDate(serverNow())
-    const requestedDate = route?.query.datum
-    selectedDate.value =
-      typeof requestedDate === 'string' &&
-      requestedDate <= today.value &&
-      toCalendarDate(requestedDate)
-        ? requestedDate
-        : today.value
+    selectedDate.value = dateFromRoute()
     historySelection = selectedDate.value !== today.value
     const requestedClass = visible.find(
-      ({ id }) => String(id) === route?.query.klasse
+      ({ id }) => String(id) === route.query.klasse
     )
     classes.value = visible
     classError.value = false
@@ -237,11 +240,7 @@ async function refreshAttendance(day = selectedDate.value) {
   dayLoading.value = true
 
   try {
-    const query = new URLSearchParams({ date: day })
-    const entries = await loadData<DailyStudent[]>(
-      `/api/classes/${classId}/attendance?${query}`,
-      request.signal
-    )
+    const entries = await loadClassAttendance(classId, day, request.signal)
     if (request.signal.aborted) return
     if (displayedDate.value !== day) clearDrafts()
     // Die Abfrage nach Mitternacht wechselt den Tag ohne den Watcher unten
@@ -249,33 +248,31 @@ async function refreshAttendance(day = selectedDate.value) {
     displayedDate.value = day
     selectedDate.value = day
     if (dayChanged) void loadLessons()
-    const now = serverNow()
+    const now = berlinTime(serverNow())
     rows.value = entries.map((entry) => ({
       ...entry,
-      name: `${entry.lastName}, ${entry.firstName}`
+      name: personLabel(entry)
     }))
     for (const entry of entries) {
       const draft = drafts[entry.studentId]
       if (!draft?.touched && !draft?.saving) {
         drafts[entry.studentId] = {
           status: entry.status,
-          time: day === today.value ? berlinTime(now) : '',
+          time: day === today.value ? now : '',
           touched: false,
           saving: false
         }
-      } else if (
-        entry.wasPresent &&
-        draft.status === 'ABWESEND' &&
-        !draft.saving
-      ) {
+      } else if (!draft.saving && !canChoose(entry, draft.status)) {
+        // Ein inzwischen erfasster Kartenscan schließt „Abwesend“ aus
         draft.status = entry.status
       }
     }
-    lastUpdated.value = berlinTime(now)
-    currentTime.value = berlinTime(now)
-    dayError.value = false
+    lastUpdated.value = now
+    dayError.value = ''
   } catch {
-    if (!request.signal.aborted) dayError.value = true
+    if (!request.signal.aborted)
+      dayError.value =
+        'Anwesenheit konnte nicht geladen werden. Versuch es über „Aktualisieren“ erneut.'
   } finally {
     if (!request.signal.aborted) dayLoading.value = false
   }
@@ -287,7 +284,7 @@ function retryClasses() {
 }
 
 function refreshSelectedDay() {
-  dayError.value = false
+  dayError.value = ''
   void refreshAttendance(historySelection ? selectedDate.value : today.value)
 }
 
@@ -297,54 +294,87 @@ function refreshCurrentDay() {
   if (!historySelection) return refreshAttendance(today.value)
 }
 
-let historySelection = false
 function selectDate(value: string) {
   historySelection = value !== today.value
   selectedDate.value = value
 }
 
+// Klasse und ein bewusst gewählter früherer Tag stehen in der Adresse, damit
+// Neuladen die Auswahl behält. Ohne Datum zeigt die Seite den heutigen Tag
+function rememberSelection() {
+  const query: Record<string, string> = {}
+  if (selectedClass.value) query.klasse = String(selectedClass.value)
+  if (historySelection && selectedDate.value) query.datum = selectedDate.value
+  void router.replace({ query })
+}
+
+// Ein Link mit anderer Klasse oder anderem Tag, etwa von Klassenlotse, ändert
+// nur die Adresse. Was rememberSelection selbst einträgt, löst hier nichts aus
+watch(
+  () => [route.query.klasse, route.query.datum],
+  ([klasse, datum]) => {
+    if (!classes.value.length) return
+    const ownDate = historySelection
+      ? selectedDate.value || undefined
+      : undefined
+    if (klasse === String(selectedClass.value) && datum === ownDate) return
+    const requested = classes.value.find(({ id }) => String(id) === klasse)
+    if (requested) selectedClass.value = requested.id
+    selectDate(dateFromRoute())
+    // Eine unbekannte Klasse oder ein Datum in der Zukunft bleibt nicht in der Adresse
+    rememberSelection()
+  }
+)
+
 async function correct(row: AttendanceRow) {
   const draft = drafts[row.studentId]
-  if (!draft || draft.saving || !clockTime.test(draft.time)) return
+  if (!draft || draft.saving || !isClockTime(draft.time)) return
   const day = displayedDate.value
   const classId = selectedClass.value
+  if (isExcusingStatus(draft.status) && !(await confirmLateExcuse(day))) return
   draft.saving = true
   correctionError.value = ''
   try {
-    const response = await expectOk(
-      await postJson(
-        `/api/students/${row.studentId}/attendance/${day}/status-corrections`,
-        { status: draft.status, occurredAt: berlinInstant(day, draft.time) }
-      )
+    const result = await correctStatus(
+      row.studentId,
+      day,
+      draft.status,
+      berlinInstant(day, draft.time)
     )
-    const { changed } = (await response.json()) as { changed: boolean }
     if (day !== displayedDate.value || classId !== selectedClass.value) return
     showNotice(
-      changed
+      result?.changed
         ? `${row.name}: ${STATUS_LABELS[draft.status]} ab ${draft.time} Uhr gespeichert.`
         : `Keine Änderung für ${row.name} – der Status galt bereits.`
     )
     draft.touched = false
     draft.saving = false
     await refreshAttendance()
+    // Gespeichert ist bereits; nur die Liste konnte nicht neu laden
+    if (dayError.value) dayError.value = `Gespeichert. ${dayError.value}`
   } catch (failure) {
     if (day !== displayedDate.value || classId !== selectedClass.value) return
-    correctionError.value =
-      failure instanceof TypeError
-        ? 'Statusänderung fehlgeschlagen. Bitte Verbindung prüfen.'
-        : (failure as Error).message
+    correctionError.value = errorText(
+      failure,
+      'Statusänderung fehlgeschlagen. Prüfe die Verbindung.'
+    )
   } finally {
     draft.saving = false
   }
 }
 
 watch([selectedClass, selectedDate], ([classId, date], [previousClass]) => {
-  if (classId === previousClass && displayedDate.value === date) return
+  rememberSelection()
+  // Überspringen nur, wenn genau diese Liste schon angezeigt wird, etwa nach
+  // dem Tageswechsel in refreshAttendance. Ohne Liste läuft noch eine Abfrage
+  // für einen anderen Tag, die abgebrochen werden muss
+  if (classId === previousClass && date === displayedDate.value && rows.value)
+    return
   dayRequest?.abort()
   rows.value = null
   lastUpdated.value = ''
   dayLoading.value = false
-  dayError.value = false
+  dayError.value = ''
   correctionError.value = ''
   clearDrafts()
   void refreshAttendance()
@@ -359,9 +389,7 @@ onMounted(() => {
   void fetchClasses()
   window.addEventListener('attendance:changed', attendanceChanged)
   poll = window.setInterval(() => {
-    if (!classRequest.signal.aborted && !dayLoading.value && !document.hidden) {
-      void refreshCurrentDay()
-    }
+    if (!dayLoading.value && !document.hidden) void refreshCurrentDay()
   }, 30_000)
 })
 
@@ -468,13 +496,8 @@ onUnmounted(() => {
         <span v-if="!isToday"> · {{ formatDate(selectedDate) }}</span>
       </p>
 
-      <p v-if="!validDate" class="attendance__notice">
-        Wähle heute oder ein früheres Datum.
-      </p>
-      <PageError
-        v-if="dayError"
-        message="Anwesenheit konnte nicht geladen werden. Versuch es über „Aktualisieren“ erneut."
-      />
+      <p v-if="!validDate" class="attendance__notice">Wähle ein Datum.</p>
+      <PageError v-if="dayError" :message="dayError" />
       <p
         v-else-if="dayLoading && !rows"
         class="attendance__notice"
@@ -540,7 +563,7 @@ onUnmounted(() => {
             </RouterLink>
             <small
               v-if="duplicateNames.has(row.name) && row.birthDate"
-              class="attendance__birth"
+              class="attendance__detail"
             >
               geb. {{ formatDate(row.birthDate) }}
             </small>
@@ -551,7 +574,10 @@ onUnmounted(() => {
           <template #cell-unexcusedMinutes="{ row }">
             <span v-if="row.fullAbsence === 'ABWESEND'">
               Ganzer Tag
-              <small v-if="row.status !== 'ABWESEND'" class="attendance__birth">
+              <small
+                v-if="row.status !== 'ABWESEND'"
+                class="attendance__detail"
+              >
                 (davon {{ row.unexcusedMinutes }} Min. vor der Entschuldigung
                 unentschuldigt)
               </small>
@@ -594,6 +620,7 @@ onUnmounted(() => {
               <Button
                 type="submit"
                 label="Speichern"
+                :aria-label="`Status für ${row.name} speichern`"
                 size="small"
                 outlined
                 :loading="drafts[row.studentId]!.saving"
@@ -725,12 +752,12 @@ onUnmounted(() => {
   margin: 0;
   padding: 10px 16px;
   border-bottom: 1px solid var(--line);
-  background: #fff5e7;
-  color: #6b3a00;
+  background: var(--warning-soft);
+  color: var(--warning);
   font-size: 0.9rem;
 }
 
-.attendance__birth {
+.attendance__detail {
   display: block;
   color: var(--muted);
   font-size: 0.8rem;
@@ -822,6 +849,18 @@ onUnmounted(() => {
   overflow-wrap: anywhere;
 }
 
+/* Spaltenköpfe brechen nur zwischen zwei Wörtern um, Statusabzeichen erst ab
+   der Tabellenansicht; im schmalen Raster wären sie sonst breiter als die Spalte */
+.attendance__register :deep(th) {
+  overflow-wrap: normal;
+}
+
+@media (min-width: 40rem) {
+  .attendance__register :deep(.status-badge) {
+    overflow-wrap: normal;
+  }
+}
+
 .attendance__updated {
   margin: 0;
   padding: 12px 16px;
@@ -842,9 +881,10 @@ onUnmounted(() => {
   }
 }
 
+/* Breit genug für „Betrieblich entschuldigt“ und „Mit Attest entschuldigt“ */
 .correction :is(select, input) {
   min-height: 40px;
-  max-width: 11rem;
+  max-width: 15rem;
   font-size: 0.86rem;
 }
 
@@ -866,7 +906,8 @@ onUnmounted(() => {
 
   .attendance__register :deep(tr) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(4rem, auto);
+    /* Ohne feste Obergrenze verdrängt ein langer Fehlzeittext Name und Status */
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) minmax(4rem, 1fr);
     align-items: center;
     border-bottom: 1px solid var(--line);
   }

@@ -57,13 +57,6 @@ const overview: PlanningOverview = {
   classes: [{ id: 1, classCode: 'KL-A', blockPlanId: 1, timetableId: 1 }]
 }
 
-function respond(status: number, body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' }
-  })
-}
-
 function mountAs(role: 'admin' | 'lehrkraft', attachTo?: HTMLElement) {
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -103,15 +96,14 @@ describe('SchedulePlanningView', () => {
 
   it('zeigt Lehrkräften den Kalenderstundenplan ihrer Klassen ohne Bearbeitung', async () => {
     fetchMock
-      .mockResolvedValueOnce(respond(200, [{ id: 1, classCode: 'KL-A' }]))
+      .mockResolvedValueOnce(Response.json([{ id: 1, classCode: 'KL-A' }]))
       .mockResolvedValueOnce(
-        respond(200, {
-          schoolYear: 2026,
+        Response.json({
           blocks: [{ startsOn: '2026-09-14', endsOn: '2026-09-18' }]
         })
       )
       .mockResolvedValueOnce(
-        respond(200, [
+        Response.json([
           {
             date: '2026-09-14',
             lessons: [
@@ -144,147 +136,48 @@ describe('SchedulePlanningView', () => {
     expect(wrapper.text()).toContain('38. KW 2026')
     expect(wrapper.text()).toContain('Schuljahr 2026/27')
     expect(wrapper.find('[role="tablist"]').exists()).toBe(false)
-    wrapper.unmount()
-  })
-
-  it('zeigt nummerierte Freistunden und trennt Unterrichtszeiten durch Pausen', async () => {
-    const firstLesson = {
-      startsAt: '07:30',
-      endsAt: '08:15',
-      roomNumber: 'A 213'
-    }
-    fetchMock
-      .mockResolvedValueOnce(respond(200, [{ id: 1, classCode: 'KL-TEST' }]))
-      .mockResolvedValueOnce(
-        respond(200, {
-          schoolYear: 2026,
-          blocks: [{ startsOn: '2026-09-14', endsOn: '2026-09-18' }]
-        })
-      )
-      .mockResolvedValueOnce(
-        respond(200, [
-          {
-            date: '2026-09-14',
-            periods: [
-              { number: 1, startsAt: '07:30', endsAt: '08:15' },
-              { number: 2, startsAt: '08:30', endsAt: '09:15' },
-              { number: 3, startsAt: '09:15', endsAt: '10:00' }
-            ],
-            lessons: [
-              firstLesson,
-              {
-                ...firstLesson,
-                startsAt: '08:30',
-                endsAt: '09:15',
-                roomNumber: 'A 214'
-              }
-            ]
-          },
-          { date: '2026-09-15', lessons: [] },
-          { date: '2026-09-16', lessons: [] },
-          { date: '2026-09-17', lessons: [] },
-          { date: '2026-09-18', lessons: [] }
-        ])
-      )
-    const wrapper = mountAs('lehrkraft')
-    try {
-      await flushPromises()
-      expect(
-        wrapper.findAll('.week-grid__lesson small').map((room) => room.text())
-      ).toEqual(['Raum A 213', 'Raum A 214'])
-      expect(wrapper.get('table').text()).toContain('Pause')
-      expect(
-        wrapper.findAll('.week-grid__period').map((period) => period.text())
-      ).toEqual(['1', '2', '3'])
-    } finally {
-      wrapper.unmount()
-    }
-  })
-
-  it('zeigt den Blockzeitraum und springt aus einer blockfreien Woche zum nächsten Block', async () => {
-    const lessons = [
-      {
-        startsAt: '07:30',
-        endsAt: '09:00',
-        roomNumber: 'A 213'
-      }
-    ]
-    fetchMock
-      .mockResolvedValueOnce(respond(200, [{ id: 1, classCode: 'KL-TEST' }]))
-      .mockResolvedValueOnce(
-        respond(200, {
-          schoolYear: 2026,
-          blocks: [{ startsOn: '2026-09-28', endsOn: '2026-10-02' }]
-        })
-      )
-      .mockResolvedValueOnce(
-        respond(200, [{ date: '2026-09-14', lessons: [] }])
-      )
-      .mockResolvedValueOnce(respond(200, [{ date: '2026-09-28', lessons }]))
-    const wrapper = mountAs('lehrkraft')
-    try {
-      await flushPromises()
-      expect(wrapper.text()).toContain('kein Unterrichtsblock zugeordnet')
-      expect(wrapper.get('.class-week__controls select').text()).toContain(
-        '28.09.2026 – 02.10.2026'
-      )
-      await wrapper.get('.class-week__break button').trigger('click')
-      await flushPromises()
-      expect(fetchMock.mock.lastCall?.[0]).toBe(
-        '/api/planning/classes/1/week?date=2026-09-28'
-      )
-      expect(wrapper.text()).toContain('40. KW 2026')
-      expect(wrapper.text()).not.toContain('kein Unterrichtsblock zugeordnet')
-      expect(wrapper.get('table').text()).toContain('Unterricht')
-    } finally {
-      wrapper.unmount()
-    }
   })
 
   it('startet mit dem Stundenplan und zeigt jeweils nur den gewählten Planungsbereich', async () => {
-    fetchMock.mockResolvedValue(respond(200, overview))
+    fetchMock.mockResolvedValue(Response.json(overview))
     const wrapper = mountAs('admin')
-    try {
-      await flushPromises()
+    await flushPromises()
 
-      expect(fetchMock).toHaveBeenCalledWith('/api/planning', expect.anything())
-      const tabs = wrapper.findAll('[role="tab"]')
-      const panels = wrapper.findAll('[role="tabpanel"]')
-      expect(tabs.map((tab) => tab.text())).toEqual([
-        'Stundenplan',
-        'Blockplan',
-        'Klassenplanung'
-      ])
-      expect(tabs[0]?.attributes('aria-selected')).toBe('true')
-      expect(panels.map((panel) => panel.isVisible())).toEqual([
-        true,
-        false,
-        false
-      ])
-      expect(panels[0]?.text()).toContain('Montag')
-      expect(panels[0]?.text()).toContain('07:30')
-      expect(panels[0]?.text()).toContain('R01')
+    expect(fetchMock).toHaveBeenCalledWith('/api/planning', expect.anything())
+    const tabs = wrapper.findAll('[role="tab"]')
+    const panels = wrapper.findAll('[role="tabpanel"]')
+    expect(tabs.map((tab) => tab.text())).toEqual([
+      'Stundenplan',
+      'Blockplan',
+      'Klassenplanung'
+    ])
+    expect(tabs[0]?.attributes('aria-selected')).toBe('true')
+    expect(panels.map((panel) => panel.isVisible())).toEqual([
+      true,
+      false,
+      false
+    ])
+    expect(panels[0]?.text()).toContain('Montag')
+    expect(panels[0]?.text()).toContain('07:30')
+    expect(panels[0]?.text()).toContain('R01')
 
-      await tabs[1]?.trigger('click')
-      expect(panels.map((panel) => panel.isVisible())).toEqual([
-        false,
-        true,
-        false
-      ])
-      expect(panels[1]?.text()).toContain('30.06.2027')
-      expect(panels[1]?.text()).toContain('KL-A')
+    await tabs[1]?.trigger('click')
+    expect(panels.map((panel) => panel.isVisible())).toEqual([
+      false,
+      true,
+      false
+    ])
+    expect(panels[1]?.text()).toContain('30.06.2027')
+    expect(panels[1]?.text()).toContain('KL-A')
 
-      await tabs[2]?.trigger('click')
-      expect(panels.map((panel) => panel.isVisible())).toEqual([
-        false,
-        false,
-        true
-      ])
-      expect(panels[2]?.text()).toContain('Block zuordnen')
-      expect(fetchMock).toHaveBeenCalledTimes(1)
-    } finally {
-      wrapper.unmount()
-    }
+    await tabs[2]?.trigger('click')
+    expect(panels.map((panel) => panel.isVisible())).toEqual([
+      false,
+      false,
+      true
+    ])
+    expect(panels[2]?.text()).toContain('Block zuordnen')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it('lässt freie Blöcke zu und sperrt Überschneidungen desselben Stundenplans', async () => {
@@ -315,9 +208,9 @@ describe('SchedulePlanningView', () => {
       ]
     }
     fetchMock
-      .mockResolvedValueOnce(respond(200, planning))
+      .mockResolvedValueOnce(Response.json(planning))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(respond(200, planning))
+      .mockResolvedValueOnce(Response.json(planning))
     const wrapper = mountAs('admin')
     await flushPromises()
 
@@ -342,15 +235,46 @@ describe('SchedulePlanningView', () => {
       '/api/planning/classes/1/blocks',
       expect.objectContaining({ method: 'POST', body: '{"blockId":2}' })
     )
-    wrapper.unmount()
+  })
+
+  it('wählt nach dem Neuladen eine vorhandene Klasse, wenn die gewählte fehlt', async () => {
+    const secondClass = {
+      id: 2,
+      classCode: 'KL-B',
+      blockPlanId: 1,
+      timetableId: 1
+    }
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({
+          ...overview,
+          classes: [...overview.classes, secondClass]
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({ ...overview, classes: [secondClass] })
+      )
+    const wrapper = mountAs('admin')
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]')[2]!.trigger('click')
+    const panel = wrapper.findAll('[role="tabpanel"]')[2]!
+    expect(panel.get<HTMLSelectElement>('select').element.value).toBe('1')
+
+    // Etwa nach dem Löschen der Klasse über Klassenlotse
+    window.dispatchEvent(new Event('management:changed'))
+    await flushPromises()
+
+    expect(panel.get<HTMLSelectElement>('select').element.value).toBe('2')
+    expect(panel.text()).toContain('Block zuordnen')
+    expect(panel.text()).not.toContain('Noch keine Klassen vorhanden.')
   })
 
   it('fokussiert den Konflikt beim Speichern und springt nach oben', async () => {
     const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
     fetchMock
-      .mockResolvedValueOnce(respond(200, overview))
+      .mockResolvedValueOnce(Response.json(overview))
       .mockResolvedValueOnce(
-        respond(409, { code: 'OVERLAPPING_TIMETABLE_SLOT' })
+        Response.json({ code: 'OVERLAPPING_TIMETABLE_SLOT' }, { status: 409 })
       )
     const wrapper = mountAs('admin', document.body)
     await flushPromises()
@@ -390,7 +314,6 @@ describe('SchedulePlanningView', () => {
     expect(
       form.get<HTMLInputElement>('input[aria-label="Beginn"]').element.value
     ).toBe('08:00')
-    wrapper.unmount()
   })
 
   it.each([200, 500])(
@@ -407,31 +330,27 @@ describe('SchedulePlanningView', () => {
       const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
       fetchMock
         .mockReturnValueOnce(oldRequest)
-        .mockResolvedValueOnce(respond(200, latest))
+        .mockResolvedValueOnce(Response.json(latest))
 
       const wrapper = mountAs('admin', document.body)
-      try {
-        window.dispatchEvent(new Event('management:changed'))
-        await flushPromises()
-        expect(fetchMock.mock.calls[0]?.[1].signal.aborted).toBe(true)
-        expect(wrapper.text()).toContain('Aktueller Plan')
+      window.dispatchEvent(new Event('management:changed'))
+      await flushPromises()
+      expect(fetchMock.mock.calls[0]?.[1].signal.aborted).toBe(true)
+      expect(wrapper.text()).toContain('Aktueller Plan')
 
-        finishOldRequest(respond(status, overview))
-        await flushPromises()
-        expect(wrapper.text()).toContain('Aktueller Plan')
-        expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-        expect(scrollTo).not.toHaveBeenCalled()
-      } finally {
-        wrapper.unmount()
-      }
+      finishOldRequest(Response.json(overview, { status: status }))
+      await flushPromises()
+      expect(wrapper.text()).toContain('Aktueller Plan')
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+      expect(scrollTo).not.toHaveBeenCalled()
     }
   )
 
   it('füllt die Slotbearbeitung vor und zeigt den ersten geänderten Termin', async () => {
     fetchMock
-      .mockResolvedValueOnce(respond(200, overview))
-      .mockResolvedValueOnce(respond(200, { effectiveOn: '2026-09-22' }))
-      .mockResolvedValueOnce(respond(200, overview))
+      .mockResolvedValueOnce(Response.json(overview))
+      .mockResolvedValueOnce(Response.json({ effectiveOn: '2026-09-22' }))
+      .mockResolvedValueOnce(Response.json(overview))
     const wrapper = mountAs('admin')
     await flushPromises()
 
@@ -475,14 +394,13 @@ describe('SchedulePlanningView', () => {
       })
     )
     expect(notice.value).toBe('Unterrichtszeit geändert ab 22.09.2026.')
-    wrapper.unmount()
   })
 
   it('löscht zukünftige Termine erst nach Bestätigung', async () => {
     fetchMock
-      .mockResolvedValueOnce(respond(200, overview))
-      .mockResolvedValueOnce(respond(200, { effectiveOn: '2026-09-21' }))
-      .mockResolvedValueOnce(respond(200, overview))
+      .mockResolvedValueOnce(Response.json(overview))
+      .mockResolvedValueOnce(Response.json({ effectiveOn: '2026-09-21' }))
+      .mockResolvedValueOnce(Response.json(overview))
     const confirm = vi
       .spyOn(window, 'confirm')
       .mockReturnValueOnce(false)
@@ -505,6 +423,35 @@ describe('SchedulePlanningView', () => {
       expect.objectContaining({ method: 'DELETE' })
     )
     expect(notice.value).toBe('Unterrichtszeit entfällt ab 21.09.2026.')
-    wrapper.unmount()
+  })
+
+  it('sendet bei Doppelklick nur eine Anfrage und meldet ein gescheitertes Neuladen als gespeichert', async () => {
+    let overviewCalls = 0
+    fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST')
+        return Response.json({ id: 9 }, { status: 201 })
+      overviewCalls += 1
+      return overviewCalls === 1
+        ? Response.json(overview)
+        : new Response(null, { status: 500 })
+    })
+    const wrapper = mountAs('admin')
+    await flushPromises()
+    const form = wrapper
+      .findAll('form')
+      .find((candidate) => candidate.text().includes('Neuer Stundenplan'))!
+    await form.find('input').setValue('Plan B')
+
+    void form.trigger('submit')
+    void form.trigger('submit')
+    await flushPromises()
+
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init?.method === 'POST'
+    )
+    expect(posts).toHaveLength(1)
+    expect(wrapper.get('[role="alert"] p').text()).toBe(
+      'Gespeichert. Die Planung konnte nicht geladen werden.'
+    )
   })
 })

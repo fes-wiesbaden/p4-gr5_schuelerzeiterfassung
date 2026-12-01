@@ -1,10 +1,8 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
-import GermanDateInput from './GermanDateInput.vue'
-import GermanTimeInput from './GermanTimeInput.vue'
+
 import {
   commandFields,
   commandFor,
@@ -17,7 +15,19 @@ import {
   type Field,
   type Values
 } from '@/api/assistantCommands'
-import { formatDate, timePattern, toCalendarDate } from '@/dateTime'
+import { errorText } from '@/api/client'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import {
+  dateHint,
+  formatDate,
+  formatTime,
+  isClockTime,
+  timeHint,
+  toCalendarDate
+} from '@/dateTime'
+import { confirmLateExcuse, isExcusingStatus } from '@/excuseDeadline'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ hint: CommandHint; contextClass?: unknown }>()
@@ -40,12 +50,13 @@ const confirmLabel = computed(() => {
 const context = ref<CommandContext>()
 const values = ref<Values>({})
 const prepared = ref<Values>()
+// Dieselbe Fehlminuten-Buchung behält ihre Anfrage-ID. So bucht ein erneuter
+// Versuch nach einem Verbindungsabbruch nicht doppelt
 const manualRequests = new Map<string, string>()
 const previewElement = ref<HTMLElement>()
 const error = ref('')
 const busy = ref(false)
 const request = new AbortController()
-const clockTime = new RegExp(`^${timePattern}$`)
 
 function options(field: Field, inputs = values.value) {
   return context.value ? (field.options?.(context.value, inputs) ?? []) : []
@@ -63,13 +74,9 @@ function fieldProblem(field: Field) {
   }
   switch (field.kind) {
     case 'date':
-      return toCalendarDate(value)
-        ? ''
-        : `${name}: Gib ein gültiges Datum im Format TT.MM.JJJJ ein.`
+      return toCalendarDate(value) ? '' : `${name}: ${dateHint}`
     case 'time':
-      return clockTime.test(value)
-        ? ''
-        : `${name}: Gib die Uhrzeit im Format HH:MM ein, zum Beispiel 08:00.`
+      return isClockTime(value) ? '' : `${name}: ${timeHint}`
     case 'number':
       return /^\d+$/.test(value) &&
         Number(value) >= 1 &&
@@ -82,9 +89,11 @@ function fieldProblem(field: Field) {
         : `Wähle bei ${name} einen Eintrag aus.`
     default: {
       const limit = field.length ?? 100
-      return value.length <= limit
-        ? ''
-        : `${name} darf höchstens ${limit} Zeichen lang sein.`
+      if (value.length > limit)
+        return `${name} darf höchstens ${limit} Zeichen lang sein.`
+      return field.minLength && value.trim().length < field.minLength
+        ? `${name} braucht mindestens ${field.minLength} Zeichen.`
+        : ''
     }
   }
 }
@@ -108,11 +117,6 @@ const complete = computed(() => !problem.value)
 watch(problem, (_next, previous) => {
   if (error.value && error.value === previous) error.value = ''
 })
-
-// Uhrzeiten erscheinen überall als HH:MM, auch wenn die Daten Sekunden enthalten
-function withoutSeconds(time: string) {
-  return /^\d{2}:\d{2}:\d{2}$/.test(time) ? time.slice(0, 5) : time
-}
 
 function setDefaults(override = false) {
   const ctx = context.value
@@ -138,8 +142,8 @@ function setDefaults(override = false) {
       existing = lesson
         ? {
             weekday: lesson.weekday,
-            startsAt: withoutSeconds(lesson.startsAt),
-            endsAt: withoutSeconds(lesson.endsAt),
+            startsAt: formatTime(lesson.startsAt),
+            endsAt: formatTime(lesson.endsAt),
             room: String(lesson.roomId)
           }
         : {}
@@ -183,7 +187,7 @@ function display(field: Field, snapshot: Values) {
   if (!value) return 'Keine Angabe'
   if (field.kind === 'secret') return '••••••'
   if (field.kind === 'date') return formatDate(value)
-  if (field.kind === 'time') return withoutSeconds(value) + ' Uhr'
+  if (field.kind === 'time') return formatTime(value) + ' Uhr'
   if (field.kind === 'choice')
     return (
       options(field, snapshot).find((item) => item.value === value)?.label ?? ''
@@ -216,16 +220,16 @@ async function load() {
     )
     for (const field of fields.value) {
       if (field.kind === 'time')
-        values.value[field.key] = withoutSeconds(values.value[field.key] ?? '')
+        values.value[field.key] = formatTime(values.value[field.key] ?? '')
     }
     setDefaults()
     if (definition.read && complete.value) await perform({ ...values.value })
   } catch (failure) {
     if (!request.signal.aborted)
-      error.value =
-        failure instanceof Error
-          ? failure.message
-          : 'Die Auswahl konnte nicht geladen werden.'
+      error.value = errorText(
+        failure,
+        'Die Auswahl konnte nicht geladen werden.'
+      )
   } finally {
     if (!request.signal.aborted) busy.value = false
   }
@@ -264,13 +268,12 @@ async function perform(snapshot: Values) {
     manualRequests.clear()
     emit('saved', result, !definition.read)
   } catch (failure) {
-    error.value =
-      failure instanceof TypeError
-        ? 'Das Ergebnis konnte nicht abgerufen werden. Prüfe den Eintrag vor einem erneuten Versuch.'
-        : failure instanceof Error
-          ? failure.message
-          : 'Der Auftrag ist fehlgeschlagen.'
-    if (failure instanceof TypeError) prepared.value = undefined
+    // Ohne Antwort des Servers ist offen, ob die Änderung gespeichert wurde
+    const outcomeUnknown = failure instanceof TypeError
+    error.value = outcomeUnknown
+      ? 'Das Ergebnis konnte nicht abgerufen werden. Prüfe den Eintrag vor einem erneuten Versuch.'
+      : errorText(failure, 'Der Auftrag ist fehlgeschlagen.')
+    if (outcomeUnknown) prepared.value = undefined
   } finally {
     busy.value = false
   }
@@ -281,9 +284,18 @@ function revise() {
   error.value = ''
 }
 
-function confirm() {
-  if (!prepared.value || busy.value) return
-  void perform(prepared.value)
+const excuseCommands = new Set(['excuse_open', 'excuse_school_day'])
+
+async function confirm() {
+  const input = prepared.value
+  if (!input || busy.value) return
+  const excuses =
+    excuseCommands.has(props.hint.key) ||
+    (props.hint.key.startsWith('correct_') && isExcusingStatus(input.status))
+  if (excuses && !(await confirmLateExcuse(input.date ?? ''))) return
+  // Während der Rückfrage kann der Entwurf geändert oder bereits gesendet sein
+  if (prepared.value !== input || busy.value) return
+  void perform(input)
 }
 
 onMounted(load)
@@ -392,8 +404,8 @@ onUnmounted(() => request.abort())
             "
             :autocomplete="field.kind === 'secret' ? 'new-password' : 'off'"
             :maxlength="field.length"
-            min="1"
-            max="2147483647"
+            :min="field.kind === 'number' ? 1 : undefined"
+            :max="field.kind === 'number' ? 2147483647 : undefined"
             :required="!field.optional"
           />
         </label>

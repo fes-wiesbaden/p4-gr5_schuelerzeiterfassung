@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   attendanceSummary,
   commands,
+  fillCommand,
   type CommandContext
 } from './assistantCommands'
 import type { DailyStudent } from './attendance'
@@ -16,7 +17,10 @@ function student(index: number, status: DailyStudent['status']): DailyStudent {
     unexcusedMinutes: 0,
     wasPresent: false,
     fullAbsence: null,
-    manualAbsenceMinutes: 0
+    manualAbsenceMinutes: 0,
+    excusedMinutes: 0,
+    canMarkAbsent: false,
+    birthDate: '2008-01-01'
   }
 }
 
@@ -70,17 +74,11 @@ describe('Schreibende Aufträge im Chat', () => {
       'Dieses Klassenkürzel ist bereits vergeben.'
     ],
     [
-      'add_absence_minutes',
-      {
-        classCode: '2',
-        studentName: '7',
-        date: '2025-09-15',
-        minutes: '600',
-        note: 'Früher gegangen'
-      },
+      'excuse_school_day',
+      { classCode: '2', studentName: '7', date: '2030-09-16' },
       400,
-      'MANUAL_ABSENCE_EXCEEDS_SCHOOL_DAY',
-      'Das sind mehr Fehlminuten, als an diesem Tag noch offen sein können'
+      'INVALID_PLANNED_ATTENDANCE_DATE',
+      'Vormerken lässt sich nur ein künftiger Zeitraum'
     ]
   ])(
     'nennt bei %s den Grund statt eines allgemeinen Fehlers',
@@ -103,5 +101,16 @@ describe('Schreibende Aufträge im Chat', () => {
       context
     )
     expect(result.text).toBe('Die Angaben waren bereits so gespeichert.')
+  })
+
+  it('übernimmt einen Status, den das Modell als Enum nennt', () => {
+    const fields = commands.correct_status!.fields
+    const values = fillCommand(
+      fields,
+      { classCode: 'FI26A', status: 'MIT_ATTEST_ENTSCHULDIGT' },
+      context
+    )
+    expect(values.classCode).toBe('2')
+    expect(values.status).toBe('MIT_ATTEST_ENTSCHULDIGT')
   })
 })

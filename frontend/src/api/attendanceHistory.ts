@@ -1,7 +1,9 @@
-import { deleteResource, loadData, postJson } from './client'
+import { changeData, loadData } from './client'
 
+// Ein Tag der Wochenhistorie wie im Backend-Record HistoryDay
 export interface HistoryDay {
   date: string
+  // null an Tagen ohne berechnete Fehlzeit, etwa in der Zukunft
   unexcusedMinutes: number | null
   excusedMinutes: number | null
   lateMinutes: number | null
@@ -12,32 +14,32 @@ export interface HistoryDay {
   manualAbsenceMinutes: number
   canCorrectStatus: boolean
   canPlanStatus: boolean
-  fullAbsence?: 'ABWESEND' | 'ENTSCHULDIGT' | null
-  wasPresent?: boolean
+  plannedStatuses: {
+    startsAt: string
+    endsAt: string
+    status: 'ENTSCHULDIGT' | 'BETRIEBLICH_ENTSCHULDIGT'
+  }[]
+  fullAbsence: 'ABWESEND' | 'ENTSCHULDIGT' | null
+  wasPresent: boolean
   canBookMinutes: boolean
-  // Geplante Unterrichtsminuten des Tages
-  plannedMinutes: number
-  // Noch zulässige händische Fehlminuten: geplanter Unterricht abzüglich der
-  // bereits berechneten und händischen Fehlminuten
-  manualAbsenceLimit?: number
-  // Wirksame händische Einträge des Tages samt Vermerk
-  manualAbsenceEntries?: { minutes: number; note: string | null }[]
-  // Zwischenstand eines noch laufenden Unterrichtstags
-  interim?: boolean
-  // ABWESEND ist trotz erfasster Anwesenheit zulässig, wenn kein Scan vorliegt
-  canMarkAbsent?: boolean
-  excusals?: {
+  excusals: {
     startsAt: string
     endsAt: string
     status:
       'ENTSCHULDIGT' | 'BETRIEBLICH_ENTSCHULDIGT' | 'MIT_ATTEST_ENTSCHULDIGT'
     reason: string | null
   }[]
-  plannedStatuses: {
-    startsAt: string
-    endsAt: string
-    status: 'ENTSCHULDIGT' | 'BETRIEBLICH_ENTSCHULDIGT'
-  }[]
+  // Geplante Unterrichtsminuten des Tages
+  plannedMinutes: number
+  // Zwischenstand eines noch laufenden Unterrichtstags
+  interim: boolean
+  // ABWESEND ist trotz erfasster Anwesenheit zulässig, wenn kein Scan vorliegt
+  canMarkAbsent: boolean
+  // Wirksame händische Einträge des Tages samt Vermerk
+  manualAbsenceEntries: { minutes: number; note: string | null }[]
+  // Noch zulässige händische Fehlminuten: geplanter Unterricht abzüglich der
+  // bereits berechneten und händischen Fehlminuten
+  manualAbsenceLimit: number
 }
 
 export interface HistoryWeek {
@@ -52,9 +54,11 @@ export function loadAttendanceWeek(studentId: number, date: string) {
   )
 }
 
+// Die Änderungen liefern `{ changed }`; false heißt, der Tag war schon so eingetragen
 export function excuseOpenAbsences(studentId: number, date: string) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/open-absence-excuses`,
+    'POST',
     {}
   )
 }
@@ -66,15 +70,17 @@ export function addManualAbsence(
   requestId: string,
   note: string
 ) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`,
+    'POST',
     { minutes, requestId, note }
   )
 }
 
 export function excuseSchoolDay(studentId: number, date: string) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/school-day-excuses`,
+    'POST',
     {}
   )
 }
@@ -86,15 +92,17 @@ export function correctStatusPeriod(
   startsAt: string,
   endsAt: string
 ) {
-  return postJson(
+  return changeData(
     `/api/students/${studentId}/attendance/${date}/status-periods`,
+    'POST',
     { status, startsAt, endsAt }
   )
 }
 
 export function removeManualAbsence(studentId: number, date: string) {
-  return deleteResource(
-    `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`
+  return changeData(
+    `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`,
+    'DELETE'
   )
 }
 

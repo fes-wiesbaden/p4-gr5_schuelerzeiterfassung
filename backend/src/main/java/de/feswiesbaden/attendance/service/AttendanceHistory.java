@@ -1,27 +1,39 @@
 package de.feswiesbaden.attendance.service;
 
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.BERLIN;
+import static de.feswiesbaden.attendance.config.TimeConfig.teachingTime;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedExcused;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedUnexcused;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.calculate;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.canMarkAbsent;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.fullAbsenceStatus;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.manualAbsenceLimit;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.manualAbsenceMinutes;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.plannedMinutes;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.plannedSeconds;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.retracted;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.statusEvents;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.wasPresent;
 
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Audit;
+import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.ManualAbsenceEntry;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Slot;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.AbsenceLevel;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.ExcusalView;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.HistoryDay;
-import de.feswiesbaden.attendance.service.AttendanceAccountingService.ManualAbsenceEntry;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.PlannedStatusView;
 import java.time.Duration;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
+/** Beschreibt die Tage der Wochenhistorie eines Schülers mit Fehlminuten und Korrekturrechten */
 final class AttendanceHistory {
   private AttendanceHistory() {}
 
+  /** Beschreibt einen vergangenen Tag oder den heutigen Tag mit dem Zwischenstand bis now */
   static HistoryDay describe(
       LocalDate date,
       List<Slot> slots,
@@ -36,13 +48,15 @@ final class AttendanceHistory {
       List<ExcusalView> excusals,
       List<ManualAbsenceEntry> manualEntries) {
     var presence = firstPresence(audits);
-    long manual = AttendanceAccountingService.manualAbsenceMinutes(audits);
+    long manual = manualAbsenceMinutes(audits);
+    boolean present = wasPresent(audits);
     if (slots.isEmpty()) {
       if (audits.isEmpty()) {
         return HistoryDay.empty(date, excusals, manualEntries);
       }
-      long unexcused = audits.stream().mapToLong(Audit::unexcusedDelta).sum();
-      long excused = audits.stream().mapToLong(Audit::excusedDelta).sum();
+      // Ohne stattfindenden Unterricht gelten die bereits gebuchten Minuten
+      long unexcused = bookedUnexcused(audits);
+      long excused = bookedExcused(audits);
       return new HistoryDay(
           date,
           unexcused,
@@ -57,7 +71,7 @@ final class AttendanceHistory {
           false,
           List.of(),
           storedFullAbsence,
-          AttendanceAccountingService.wasPresent(audits),
+          present,
           false,
           excusals,
           0,
@@ -67,18 +81,14 @@ final class AttendanceHistory {
           0);
     }
 
-    var teaching = teachingWindows(date, slots);
-    var minutes = AttendanceAccountingService.calculate(date, slots, audits, now);
-    long plannedSeconds = teaching.stream().mapToLong(Window::seconds).sum();
+    var minutes = calculate(date, slots, audits, now);
     long unexcusedSeconds = minutes.unexcusedSeconds();
     var level =
         unexcusedSeconds == 0 && manual == 0
             ? null
-            : unexcusedSeconds == plannedSeconds ? AbsenceLevel.FULL : AbsenceLevel.PARTIAL;
+            : unexcusedSeconds == plannedSeconds(slots) ? AbsenceLevel.FULL : AbsenceLevel.PARTIAL;
     Long lateMinutes =
-        presence == null
-            ? null
-            : lessonsBefore(teaching, presence.occurredAt().toInstant(ZoneOffset.UTC)) / 60;
+        presence == null ? null : lessonSecondsBefore(date, slots, presence.occurredAt()) / 60;
     return new HistoryDay(
         date,
         minutes.unexcused() + manual,
@@ -92,104 +102,120 @@ final class AttendanceHistory {
         canCorrectStatus,
         canPlanStatus,
         preview,
-        AttendanceAccountingService.fullAbsenceStatus(date, slots, audits, minutes, now),
-        AttendanceAccountingService.wasPresent(audits),
-        editable || (canCorrectStatus && AttendanceAccountingService.wasPresent(audits)),
+        fullAbsenceStatus(date, slots, audits, minutes, now),
+        present,
+        editable || (canCorrectStatus && present),
         excusals,
-        AttendanceAccountingService.plannedMinutes(slots),
+        plannedMinutes(slots),
         interim,
-        canCorrectStatus && AttendanceAccountingService.canMarkAbsent(audits),
+        canCorrectStatus && canMarkAbsent(audits),
         manualEntries,
-        AttendanceAccountingService.manualAbsenceLimit(date, slots, audits, now));
+        manualAbsenceLimit(date, slots, audits, now));
   }
 
-  static List<OpenAbsence> openAbsences(LocalDate date, List<Slot> slots, List<Audit> audits) {
-    return openAbsences(teachingWindows(date, slots), audits);
+  /**
+   * Beschreibt einen künftigen Tag oder den heutigen Tag vor Unterrichtsbeginn. Fehlminuten und
+   * Korrekturen gibt es noch nicht, Vormerkungen sind möglich
+   */
+  static HistoryDay upcoming(
+      LocalDate date,
+      List<Slot> slots,
+      List<Audit> audits,
+      boolean canPlanStatus,
+      List<PlannedStatusView> preview,
+      List<ExcusalView> excusals,
+      List<ManualAbsenceEntry> manualEntries) {
+    return new HistoryDay(
+        date,
+        null,
+        null,
+        null,
+        false,
+        null,
+        false,
+        false,
+        manualAbsenceMinutes(audits),
+        false,
+        canPlanStatus,
+        preview,
+        null,
+        wasPresent(audits),
+        false,
+        excusals,
+        plannedMinutes(slots),
+        false,
+        false,
+        manualEntries,
+        0);
   }
 
-  private static List<Window> teachingWindows(LocalDate date, List<Slot> slots) {
-    return slots.stream()
-        .map(
-            slot ->
-                new Window(
-                    date.atTime(slot.startsAt()).atZone(BERLIN).toInstant(),
-                    date.atTime(slot.endsAt()).atZone(BERLIN).toInstant()))
-        .toList();
-  }
-
-  private static List<OpenAbsence> openAbsences(List<Window> teaching, List<Audit> audits) {
-    var events =
-        audits.stream()
-            .filter(audit -> audit.status() != null)
-            .sorted(Comparator.comparing(Audit::occurredAt).thenComparing(Audit::id))
-            .toList();
-    var result = new ArrayList<OpenAbsence>();
-    Instant from = teaching.getFirst().start();
+  /**
+   * Liefert je offener Abwesenheit den ersten Zeitpunkt innerhalb der Unterrichtszeit. Bei gleicher
+   * Ereigniszeit ist nur der letzte Status wirksam
+   */
+  static List<LocalDateTime> openAbsenceStarts(
+      LocalDate date, List<Slot> slots, List<Audit> audits) {
+    var events = statusEvents(audits);
+    var starts = new ArrayList<LocalDateTime>();
+    var from = teachingTime(date, slots.getFirst().startsAt());
     var status = AttendanceStatus.ABWESEND;
     for (int i = 0; i < events.size(); i++) {
       var event = events.get(i);
-      // Bei gleicher Uhrzeit ist nur der letzte Status wirksam.
       if (i + 1 < events.size() && event.occurredAt().equals(events.get(i + 1).occurredAt())) {
         continue;
       }
-      var at = event.occurredAt().toInstant(ZoneOffset.UTC);
       if (status == AttendanceStatus.ABWESEND) {
-        addAbsence(teaching, from, at, result);
+        addFirstLessonTime(date, slots, from, event.occurredAt(), starts);
       }
-      from = at;
+      from = event.occurredAt();
       status = event.status();
     }
     if (status == AttendanceStatus.ABWESEND) {
-      addAbsence(teaching, from, teaching.getLast().end(), result);
+      addFirstLessonTime(date, slots, from, teachingTime(date, slots.getLast().endsAt()), starts);
     }
-    return result;
+    return starts;
   }
 
-  private static void addAbsence(
-      List<Window> teaching, Instant from, Instant until, List<OpenAbsence> result) {
-    Instant start = null;
-    long seconds = 0;
-    for (Window slot : teaching) {
-      var overlapStart = slot.start().isAfter(from) ? slot.start() : from;
-      var overlapEnd = slot.end().isBefore(until) ? slot.end() : until;
+  /** Ergänzt den ersten Unterrichtszeitpunkt zwischen from und until, sofern es einen gibt */
+  private static void addFirstLessonTime(
+      LocalDate date,
+      List<Slot> slots,
+      LocalDateTime from,
+      LocalDateTime until,
+      List<LocalDateTime> starts) {
+    for (var slot : slots) {
+      var start = teachingTime(date, slot.startsAt());
+      var end = teachingTime(date, slot.endsAt());
+      var overlapStart = start.isAfter(from) ? start : from;
+      var overlapEnd = end.isBefore(until) ? end : until;
       if (overlapStart.isBefore(overlapEnd)) {
-        if (start == null) {
-          start = overlapStart;
-        }
-        seconds += Duration.between(overlapStart, overlapEnd).toSeconds();
+        starts.add(overlapStart);
+        return;
       }
     }
-    if (start != null) {
-      result.add(new OpenAbsence(start, seconds));
-    }
   }
 
+  /** Liefert die erste nicht zurückgenommene Anwesenheit oder die erste betriebliche Tätigkeit */
   private static Audit firstPresence(List<Audit> audits) {
     return audits.stream()
         .filter(
             audit ->
-                (audit.status() == AttendanceStatus.ANWESEND
-                        && !AttendanceAccountingService.retracted(audit, audits))
+                (audit.status() == AttendanceStatus.ANWESEND && !retracted(audit, audits))
                     || audit.status() == AttendanceStatus.BETRIEB)
         .min(Comparator.comparing(Audit::occurredAt).thenComparing(Audit::id))
         .orElse(null);
   }
 
-  private static long lessonsBefore(List<Window> teaching, Instant time) {
-    return teaching.stream()
-        .filter(slot -> slot.start().isBefore(time))
-        .mapToLong(
-            slot ->
-                Duration.between(slot.start(), slot.end().isBefore(time) ? slot.end() : time)
-                    .toSeconds())
-        .sum();
-  }
-
-  record OpenAbsence(Instant startsAt, long seconds) {}
-
-  private record Window(Instant start, Instant end) {
-    long seconds() {
-      return Duration.between(start, end).toSeconds();
+  /** Summiert die Unterrichtssekunden des Tages vor dem UTC-Zeitpunkt time */
+  private static long lessonSecondsBefore(LocalDate date, List<Slot> slots, LocalDateTime time) {
+    long seconds = 0;
+    for (var slot : slots) {
+      var start = teachingTime(date, slot.startsAt());
+      if (start.isBefore(time)) {
+        var end = teachingTime(date, slot.endsAt());
+        seconds += Duration.between(start, end.isBefore(time) ? end : time).getSeconds();
+      }
     }
+    return seconds;
   }
 }

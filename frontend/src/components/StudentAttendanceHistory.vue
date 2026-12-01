@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
@@ -8,23 +7,13 @@ import DataTable from 'primevue/datatable'
 import DatePicker from 'primevue/datepicker'
 import InputText from 'primevue/inputtext'
 import Tag from 'primevue/tag'
-import GermanTimeInput from './GermanTimeInput.vue'
+
 import {
   STATUS_HINTS,
   STATUS_LABELS,
-  berlinTime,
-  todayInBerlin,
+  statusLabel,
   type AttendanceStatus
 } from '@/api/attendance'
-import { errorMessage, formatTime } from '@/api/planning'
-import {
-  formatCalendarWeek,
-  timePattern,
-  toCalendarDate,
-  toIsoDate
-} from '@/dateTime'
-import { confirmAction } from '@/confirm'
-import { showNotice } from '@/notice'
 import {
   addManualAbsence,
   correctStatusPeriod,
@@ -37,6 +26,25 @@ import {
   type HistoryDay,
   type HistoryWeek
 } from '@/api/attendanceHistory'
+import { ApiError, errorText } from '@/api/client'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import { confirmAction } from '@/confirm'
+import {
+  berlinTime,
+  formatCalendarWeek,
+  formatTime,
+  isClockTime,
+  toCalendarDate,
+  toIsoDate,
+  todayInBerlin
+} from '@/dateTime'
+import {
+  confirmLateExcuse,
+  isExcusingStatus,
+  withLateExcuseWarning
+} from '@/excuseDeadline'
+import { showNotice } from '@/notice'
 
 const props = defineProps<{
   studentId: number
@@ -47,7 +55,9 @@ const emit = defineEmits<{ corrected: [] }>()
 
 type DayAction = 'minutes' | 'removeMinutes' | 'excuse' | 'status'
 
-const displayDate = new Intl.DateTimeFormat('de-DE', {
+// new Date('YYYY-MM-DD') liest Mitternacht UTC; in UTC formatiert bleibt der
+// Kalendertag in jeder Zeitzone des Browsers erhalten
+const dayFormat = new Intl.DateTimeFormat('de-DE', {
   timeZone: 'UTC',
   weekday: 'short',
   day: '2-digit',
@@ -65,7 +75,8 @@ function canSelectDay(entry: HistoryDay) {
   )
 }
 
-// shortcut: „heute“ gilt ab dem Laden; über Mitternacht offene Profile rechnen bis zum Neuladen mit dem Vortag
+// Vereinfachung: „heute“ gilt ab dem Laden. Über Mitternacht offene Profile
+// rechnen bis zum Neuladen mit dem Vortag
 const today = toCalendarDate(todayInBerlin())!
 const lastPreview = new Date(today)
 const daysUntilSunday = (7 - today.getDay()) % 7
@@ -113,9 +124,9 @@ const visibleDays = computed(() =>
     return (
       canSelectDay(entry) ||
       entry.unexcusedMinutes !== null ||
-      Boolean(entry.fullAbsence) ||
-      Boolean(entry.excusals?.length) ||
-      Boolean(entry.plannedStatuses?.length)
+      entry.fullAbsence !== null ||
+      entry.excusals.length > 0 ||
+      entry.plannedStatuses.length > 0
     )
   })
 )
@@ -129,14 +140,10 @@ const atPreviewLimit = computed(() =>
   Boolean(week.value && week.value.endsOn >= toIsoDate(lastPreview))
 )
 
-watch(
-  () => day.value,
-  (entry) => {
-    if (!entry) return
-    if (!availableActions(entry).includes(action.value))
-      action.value = defaultAction(entry)
-  }
-)
+watch(day, (entry) => {
+  if (entry && !availableActions(entry).includes(action.value))
+    action.value = defaultAction(entry)
+})
 const statuses = Object.entries(STATUS_LABELS).map(([value, label]) => ({
   value,
   label
@@ -146,7 +153,8 @@ function availableActions(entry: HistoryDay): DayAction[] {
   const actions: DayAction[] = []
   if (entry.canExcuseOpenAbsences) actions.push('excuse')
   if (entry.canCorrectStatus || entry.canPlanStatus) actions.push('status')
-  if (entry.canBookMinutes) actions.push('minutes')
+  if (entry.canBookMinutes && entry.manualAbsenceLimit > 0)
+    actions.push('minutes')
   // Auch an einem ganz ausgefallenen Tag lassen sich Minuten wieder entfernen
   if (entry.manualAbsenceMinutes > 0) actions.push('removeMinutes')
   return actions.length ? actions : ['status']
@@ -163,9 +171,6 @@ const actionLabels: Record<DayAction, string> = {
   removeMinutes: 'Hinzugefügte Fehlminuten entfernen'
 }
 
-// Obergrenze laut Backend: geplanter Unterricht abzüglich bereits erfasster Fehlminuten
-const minutesLimit = computed(() => day.value?.manualAbsenceLimit)
-
 const futureStatuses = new Set(['ENTSCHULDIGT', 'BETRIEBLICH_ENTSCHULDIGT'])
 const planningStatus = computed(() => {
   if (!day.value?.canPlanStatus) return false
@@ -174,9 +179,8 @@ const planningStatus = computed(() => {
   return startsAt.value > berlinTime(new Date())
 })
 // Das Formular prüft selbst (novalidate), damit jeder Fehler hier erklärt wird
-const clock = new RegExp(`^${timePattern}$`)
 const validTimes = computed(
-  () => clock.test(startsAt.value) && clock.test(endsAt.value)
+  () => isClockTime(startsAt.value) && isClockTime(endsAt.value)
 )
 const invalidStatusTime = computed(() =>
   Boolean(
@@ -236,12 +240,18 @@ watch(statusOptions, (options) => {
   }
 })
 
-function statusLabel(value: string) {
-  return STATUS_LABELS[value as AttendanceStatus] ?? value
-}
-
 function statusHint(value: string) {
   return STATUS_HINTS[value as AttendanceStatus] ?? ''
+}
+
+function resetForm() {
+  status.value = ''
+  minutes.value = ''
+  note.value = ''
+  wholeSchoolDay.value = false
+  startsAt.value = ''
+  endsAt.value = ''
+  formHint.value = ''
 }
 
 function selectDay(entry: HistoryDay) {
@@ -252,13 +262,7 @@ function selectDay(entry: HistoryDay) {
   }
   selectedDay.value = entry.date
   action.value = defaultAction(entry)
-  status.value = ''
-  minutes.value = ''
-  note.value = ''
-  wholeSchoolDay.value = false
-  startsAt.value = ''
-  endsAt.value = ''
-  formHint.value = ''
+  resetForm()
   saveError.value = undefined
 }
 
@@ -276,27 +280,39 @@ function showCurrentWeek() {
 function noPlannedLessons(entry: HistoryDay) {
   return (
     entry.plannedMinutes === 0 &&
-    !entry.plannedStatuses?.length &&
-    !entry.excusals?.length
+    !entry.plannedStatuses.length &&
+    !entry.excusals.length
   )
 }
 
-function formatDate(date: string) {
-  return displayDate.format(new Date(date))
+function formatDay(date: string) {
+  return dayFormat.format(new Date(date))
 }
 
-function formatMinutes(minutes: number | null) {
-  return minutes === null ? '—' : `${minutes} Min.`
+function formatMinutes(value: number | null) {
+  return value === null ? '—' : `${value} Min.`
 }
 
-function formatTotal(day: HistoryDay) {
-  if (day.fullAbsence) return '1 Tag'
-  if (day.unexcusedMinutes === null || day.excusedMinutes === null) return '—'
-  return formatMinutes(day.unexcusedMinutes + day.excusedMinutes)
+function formatTotal(entry: HistoryDay) {
+  if (entry.fullAbsence) return '1 Tag'
+  if (entry.unexcusedMinutes === null || entry.excusedMinutes === null)
+    return '—'
+  return formatMinutes(entry.unexcusedMinutes + entry.excusedMinutes)
 }
 
-function levelLabel(day: HistoryDay) {
-  return day.absenceLevel === 'FULL'
+// Ein ganzer Fehltag zählt als „1 Tag“ in der Spalte seiner Art, sonst die Minuten
+function formatPart(
+  entry: HistoryDay,
+  fullAbsence: 'ABWESEND' | 'ENTSCHULDIGT',
+  value: number | null
+) {
+  if (entry.fullAbsence)
+    return entry.fullAbsence === fullAbsence ? '1 Tag' : '—'
+  return formatMinutes(value)
+}
+
+function levelLabel(entry: HistoryDay) {
+  return entry.absenceLevel === 'FULL'
     ? 'Ganz unentschuldigt'
     : 'Teilweise unentschuldigt'
 }
@@ -346,22 +362,23 @@ function refreshCalendar() {
   void loadCalendarMonth(date.getFullYear(), date.getMonth() + 1)
 }
 
-function calendarClass(date: { year: number; month: number; day: number }) {
+// Farbe und Tooltip eines Kalendertags; der Monat des Datepickers zählt ab 0
+function calendarMark(date: { year: number; month: number; day: number }) {
   const entry = calendarDays.value.get(
     toIsoDate(new Date(date.year, date.month, date.day))
   )
-  if (!entry) return ''
-  if (entry.absent) return 'calendar-day calendar-day--absent'
-  if (entry.lessonDay) return 'calendar-day calendar-day--lesson'
-  return 'calendar-day calendar-day--free'
-}
-
-function calendarTitle(date: { year: number; month: number; day: number }) {
-  const tone = calendarClass(date)
-  if (tone.includes('absent')) return 'Fehlminuten vorhanden'
-  if (tone.includes('lesson')) return 'Unterricht'
-  if (tone.includes('free')) return 'Kein Unterrichtsblock'
-  return undefined
+  if (!entry) return {}
+  if (entry.absent)
+    return {
+      class: 'calendar-day calendar-day--absent',
+      title: 'Fehlminuten vorhanden'
+    }
+  if (entry.lessonDay)
+    return { class: 'calendar-day calendar-day--lesson', title: 'Unterricht' }
+  return {
+    class: 'calendar-day calendar-day--free',
+    title: 'Kein Unterrichtsblock'
+  }
 }
 
 watch(
@@ -393,22 +410,6 @@ watch(
   { immediate: true }
 )
 
-// Bekannte Fehlercodes erklärt das gemeinsame Wörterbuch, sonst der HTTP-Status
-function failureText(
-  code: string | undefined,
-  status: number,
-  planning: boolean
-) {
-  const known = errorMessage(code)
-  if (known !== errorMessage(undefined)) return known
-  if (status === 409)
-    return 'Der Tag wurde inzwischen geändert oder ist gesperrt. Lade die Seite neu und versuch es erneut.'
-  if (planning && status === 400)
-    return 'Wähle einen künftigen Zeitraum mit Unterricht.'
-  if (status === 403) return 'Dafür fehlt dir die Berechtigung.'
-  return 'Die Änderung konnte nicht gespeichert werden. Prüfe Zeitraum und Status.'
-}
-
 async function submitDay() {
   const entry = day.value
   const date = selectedDate.value
@@ -416,14 +417,16 @@ async function submitDay() {
   const id = props.studentId
   const planning = action.value === 'status' && planningStatus.value
   formHint.value = ''
-  let send: () => Promise<Response>
+  let send: () => Promise<{ changed?: boolean } | null>
   let requestKey: string | undefined
   let success = 'Änderung gespeichert.'
   if (action.value === 'minutes') {
     if (!entry.canBookMinutes) return
     const count = Number(minutes.value)
-    const limit = minutesLimit.value
-    if (!Number.isInteger(count) || count < 1) {
+    // Obergrenze laut Backend: geplanter Unterricht abzüglich bereits erfasster Fehlminuten
+    const limit = entry.manualAbsenceLimit
+    // Nur Ziffern: das Zahlenfeld nimmt sonst auch „1e2“ als 100 an
+    if (!/^\d+$/.test(minutes.value.trim()) || count < 1) {
       formHint.value = 'Gib die Fehlminuten als ganze Zahl ab 1 ein.'
       return
     }
@@ -433,7 +436,7 @@ async function submitDay() {
         'Trag einen kurzen Vermerk ein, warum du die Fehlminuten ergänzt – zum Beispiel „nach der 4. Stunde gegangen“.'
       return
     }
-    if (limit !== undefined && count > limit) {
+    if (count > limit) {
       formHint.value =
         limit > 0
           ? `Höchstens ${limit} Min. möglich – mehr Unterricht ist an diesem Tag nach den bereits erfassten Fehlminuten nicht offen.`
@@ -444,7 +447,7 @@ async function submitDay() {
     if (
       !(await confirmAction({
         title: `${amount} hinzufügen?`,
-        message: `Am ${formatDate(entry.date)} ${count === 1 ? 'wird 1 unentschuldigte Fehlminute' : `werden ${count} unentschuldigte Fehlminuten`} zusätzlich eingetragen.\nVermerk: ${reason}\nDu kannst sie später wieder entfernen.`,
+        message: `Am ${formatDay(entry.date)} ${count === 1 ? 'wird 1 unentschuldigte Fehlminute' : `werden ${count} unentschuldigte Fehlminuten`} zusätzlich eingetragen.\nVermerk: ${reason}\nDu kannst sie später wieder entfernen.`,
         confirmLabel: 'Hinzufügen'
       }))
     )
@@ -453,39 +456,57 @@ async function submitDay() {
     const requestId = manualRequests.get(key) ?? crypto.randomUUID()
     manualRequests.set(key, requestId)
     requestKey = key
-    success = `${amount} am ${formatDate(entry.date)} hinzugefügt.`
+    success = `${amount} am ${formatDay(entry.date)} hinzugefügt.`
     send = () => addManualAbsence(id, entry.date, count, requestId, reason)
   } else if (action.value === 'removeMinutes') {
     if (!entry.manualAbsenceMinutes) return
     if (
       !(await confirmAction({
         title: 'Hinzugefügte Fehlminuten entfernen?',
-        message: `Die ${entry.manualAbsenceMinutes} von Hand eingetragenen Fehlminuten am ${formatDate(entry.date)} werden entfernt. Automatisch erfasste Fehlzeiten bleiben bestehen.`,
+        message: `Die ${entry.manualAbsenceMinutes} von Hand eingetragenen Fehlminuten am ${formatDay(entry.date)} werden entfernt. Automatisch erfasste Fehlzeiten bleiben bestehen.`,
         confirmLabel: 'Entfernen',
         danger: true
       }))
     )
       return
-    success = `Hinzugefügte Fehlminuten am ${formatDate(entry.date)} entfernt.`
+    success = `Hinzugefügte Fehlminuten am ${formatDay(entry.date)} entfernt.`
     send = () => removeManualAbsence(id, entry.date)
   } else if (action.value === 'excuse') {
     if (!entry.canExcuseOpenAbsences) return
-    success = `Offene Fehlzeiten am ${formatDate(entry.date)} entschuldigt.`
+    if (
+      !(await confirmAction(
+        withLateExcuseWarning(
+          {
+            title: 'Offene Fehlzeiten entschuldigen?',
+            message: `Alle noch unentschuldigten Fehlminuten am ${formatDay(entry.date)} werden entschuldigt.`,
+            confirmLabel: 'Entschuldigen'
+          },
+          entry.date
+        )
+      ))
+    )
+      return
+    success = `Offene Fehlzeiten am ${formatDay(entry.date)} entschuldigt.`
     send = () => excuseOpenAbsences(id, entry.date)
   } else if (wholeSchoolDay.value) {
     if (
-      !(await confirmAction({
-        title: planning
-          ? 'Ganzen Schultag vormerken?'
-          : 'Ganzen Schultag entschuldigen?',
-        message: `Der ganze Schultag am ${formatDate(entry.date)} wird ${planning ? 'als entschuldigt vorgemerkt' : 'entschuldigt'}.`,
-        confirmLabel: planning ? 'Vormerken' : 'Entschuldigen'
-      }))
+      !(await confirmAction(
+        withLateExcuseWarning(
+          {
+            title: planning
+              ? 'Ganzen Schultag vormerken?'
+              : 'Ganzen Schultag entschuldigen?',
+            message: `Der ganze Schultag am ${formatDay(entry.date)} wird ${planning ? 'als entschuldigt vorgemerkt' : 'entschuldigt'}.`,
+            confirmLabel: planning ? 'Vormerken' : 'Entschuldigen'
+          },
+          entry.date
+        )
+      ))
     )
       return
     success = planning
-      ? `Schultag ${formatDate(entry.date)} vorgemerkt.`
-      : `Schultag ${formatDate(entry.date)} entschuldigt.`
+      ? `Schultag ${formatDay(entry.date)} vorgemerkt.`
+      : `Schultag ${formatDay(entry.date)} entschuldigt.`
     send = () => excuseSchoolDay(id, entry.date)
   } else {
     if (!status.value) {
@@ -499,6 +520,8 @@ async function submitDay() {
     if (invalidStatusTime.value) return
     if (crossesNow.value) return
     const chosen = status.value
+    if (isExcusingStatus(chosen) && !(await confirmLateExcuse(entry.date)))
+      return
     success = planning
       ? `${statusLabel(chosen)} für ${startsAt.value}–${endsAt.value} Uhr vorgemerkt.`
       : `${statusLabel(chosen)} für ${startsAt.value}–${endsAt.value} Uhr gespeichert.`
@@ -511,35 +534,36 @@ async function submitDay() {
   const fail = (message: string) => {
     saveError.value = { date: entry.date, message }
   }
+  let saved = false
+  let conflict = false
   try {
-    const response = await send()
-    const problem: { code?: string; changed?: boolean } = await response
-      .clone()
-      .json()
-      .catch(() => ({}))
-    if (!response.ok) {
-      fail(failureText(problem.code, response.status, planning))
-      // Nach einem Konflikt zeigt die neu geladene Woche den aktuellen Stand
-      if (response.status !== 409) return
-    } else {
-      if (requestKey) manualRequests.delete(requestKey)
-      minutes.value = ''
-      note.value = ''
-      showNotice(
-        problem.changed === false
-          ? 'Keine Änderung nötig – der Tag war bereits so eingetragen.'
-          : success
+    const result = await send()
+    saved = true
+    if (requestKey) manualRequests.delete(requestKey)
+    resetForm()
+    showNotice(
+      result?.changed === false
+        ? 'Keine Änderung nötig – der Tag war bereits so eingetragen.'
+        : success
+    )
+    refreshCalendar()
+    if (!planning) emit('corrected')
+  } catch (failure) {
+    fail(
+      errorText(
+        failure,
+        'Die Änderung konnte nicht bestätigt werden. Prüfe die Verbindung.'
       )
-      refreshCalendar()
-      if (!planning) emit('corrected')
-    }
-    try {
+    )
+    conflict = failure instanceof ApiError && failure.status === 409
+  }
+  try {
+    // Nach Erfolg oder Konflikt zeigt die neu geladene Woche den aktuellen Stand
+    if (saved || conflict)
       week.value = await loadAttendanceWeek(id, toIsoDate(date))
-    } catch {
-      fail('Die Woche konnte nicht aktualisiert werden.')
-    }
   } catch {
-    fail('Die Änderung konnte nicht bestätigt werden. Prüfe die Verbindung.')
+    // Der Konflikthinweis bleibt stehen; nach Erfolg muss „Gespeichert“ sichtbar sein
+    if (saved) fail('Gespeichert. Die Woche konnte nicht aktualisiert werden.')
   } finally {
     saving.value = false
   }
@@ -572,9 +596,7 @@ async function submitDay() {
             @month-change="loadCalendarMonth($event.year, $event.month)"
           >
             <template #date="{ date }">
-              <span :class="calendarClass(date)" :title="calendarTitle(date)">
-                {{ date.day }}
-              </span>
+              <span v-bind="calendarMark(date)">{{ date.day }}</span>
             </template>
             <template #footer>
               <ul class="calendar-legend" aria-label="Legende">
@@ -619,14 +641,14 @@ async function submitDay() {
 
     <PageError
       v-if="saveError"
-      :message="`${formatDate(saveError.date)}: ${saveError.message}`"
+      :message="`${formatDay(saveError.date)}: ${saveError.message}`"
     />
     <PageError v-if="weekError" :message="weekError" />
     <p v-else-if="loadingWeek" role="status">Tagesdaten werden geladen …</p>
     <template v-if="week">
       <h3 id="history-week">
         {{ formatCalendarWeek(week.startsOn) }} ·
-        {{ formatDate(week.startsOn) }} bis {{ formatDate(week.endsOn) }}
+        {{ formatDay(week.startsOn) }} bis {{ formatDay(week.endsOn) }}
       </h3>
       <div class="history-table">
         <DataTable
@@ -639,7 +661,7 @@ async function submitDay() {
           <Column header="Tag">
             <template #body="{ data }">
               <time :datetime="data.date" class="day-name">{{
-                formatDate(data.date)
+                formatDay(data.date)
               }}</time>
               <Tag
                 v-if="data.absenceLevel"
@@ -688,23 +710,13 @@ async function submitDay() {
           </Column>
           <Column header="Entschuldigt">
             <template #body="{ data }">
-              <span>{{
-                data.fullAbsence
-                  ? data.fullAbsence === 'ENTSCHULDIGT'
-                    ? '1 Tag'
-                    : '—'
-                  : formatMinutes(data.excusedMinutes)
-              }}</span>
+              {{ formatPart(data, 'ENTSCHULDIGT', data.excusedMinutes) }}
             </template>
           </Column>
           <Column header="Unentschuldigt">
             <template #body="{ data }">
               <span>{{
-                data.fullAbsence
-                  ? data.fullAbsence === 'ABWESEND'
-                    ? '1 Tag'
-                    : '—'
-                  : formatMinutes(data.unexcusedMinutes)
+                formatPart(data, 'ABWESEND', data.unexcusedMinutes)
               }}</span>
               <small
                 v-if="data.fullAbsence === 'ABWESEND' && data.excusedMinutes"
@@ -721,7 +733,7 @@ async function submitDay() {
                 {{ formatMinutes(data.manualAbsenceMinutes) }}
               </small>
               <small
-                v-for="(entry, index) in data.manualAbsenceEntries ?? []"
+                v-for="(entry, index) in data.manualAbsenceEntries"
                 :key="index"
                 class="manual-minutes manual-note"
               >
@@ -739,14 +751,14 @@ async function submitDay() {
               }}
             </template>
           </Column>
-          <Column header="Korrektur" class="history-action-column">
+          <Column header="Korrektur">
             <template #body="{ data }">
               <button
                 v-if="canSelectDay(data)"
                 type="button"
                 class="day-select"
                 :aria-expanded="selectedDay === data.date"
-                :aria-label="`${formatDate(data.date)} korrigieren`"
+                :aria-label="`${formatDay(data.date)} korrigieren`"
                 :disabled="saving"
                 @click="selectDay(data)"
               >
@@ -767,10 +779,10 @@ async function submitDay() {
               @submit.prevent="submitDay"
             >
               <fieldset :disabled="saving">
-                <legend>{{ formatDate(day.date) }} korrigieren</legend>
+                <legend>{{ formatDay(day.date) }} korrigieren</legend>
                 <label>
                   Was möchtest du tun?
-                  <select v-model="action">
+                  <select v-model="action" @change="formHint = ''">
                     <option
                       v-for="item in availableActions(day)"
                       :key="item"
@@ -786,7 +798,7 @@ async function submitDay() {
                     v-model="minutes"
                     type="number"
                     min="1"
-                    :max="minutesLimit"
+                    :max="day.manualAbsenceLimit"
                     step="1"
                     inputmode="numeric"
                   />
@@ -811,7 +823,7 @@ async function submitDay() {
                   <label>
                     Status
                     <select v-model="status">
-                      <option value="" disabled>Status wählen</option>
+                      <option value="" disabled>Status auswählen</option>
                       <option
                         v-for="item in statusOptions"
                         :key="item.value"
@@ -845,11 +857,9 @@ async function submitDay() {
               </fieldset>
               <p v-if="action === 'minutes'" class="form-note">
                 Für Fehlzeiten, die das Terminal nicht erfasst hat – etwa wenn
-                jemand früher gegangen ist.
-                <template v-if="minutesLimit !== undefined">
-                  Höchstens {{ minutesLimit }} Min. – so viel Unterricht ist an
-                  diesem Tag nach den bereits erfassten Fehlminuten noch offen.
-                </template>
+                jemand früher gegangen ist. Höchstens
+                {{ day.manualAbsenceLimit }} Min. – so viel Unterricht ist an
+                diesem Tag nach den bereits erfassten Fehlminuten noch offen.
               </p>
               <p v-else-if="action === 'removeMinutes'" class="form-note">
                 Entfernt die {{ day.manualAbsenceMinutes }} von Hand
@@ -954,21 +964,11 @@ async function submitDay() {
   flex: 1 1 16rem;
 }
 
-.history-actions .minutes-note :deep(input) {
-  width: 100%;
-  max-width: 26rem;
-}
-
 .manual-note {
   max-width: 20rem;
   white-space: normal;
   overflow-wrap: anywhere;
   font-style: italic;
-}
-
-.history-actions select {
-  min-height: 44px;
-  max-width: 100%;
 }
 
 .history-actions fieldset {
@@ -1002,6 +1002,12 @@ async function submitDay() {
   padding: 0.5rem 0.65rem;
   min-height: 44px;
   max-width: 8rem;
+}
+
+/* Gleich spezifisch wie die Regel darüber, darum muss sie danach stehen */
+.history-actions .minutes-note :deep(input) {
+  width: 100%;
+  max-width: 26rem;
 }
 
 .day-select {
@@ -1043,7 +1049,7 @@ async function submitDay() {
 
 .calendar-day--absent {
   background: #ffd9a8;
-  color: #6b3a00;
+  color: var(--warning);
   font-weight: 700;
 }
 
@@ -1126,7 +1132,7 @@ async function submitDay() {
 }
 
 .history-table :deep(.history-partial) {
-  --history-row-background: #fff5e7;
+  --history-row-background: var(--warning-soft);
 }
 
 .history-table :deep(.history-full > td),

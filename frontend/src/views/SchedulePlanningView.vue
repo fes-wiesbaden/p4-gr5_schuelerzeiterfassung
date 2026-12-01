@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import {
   computed,
   nextTick,
@@ -18,16 +17,10 @@ import TabPanel from 'primevue/tabpanel'
 import TabPanels from 'primevue/tabpanels'
 import Tabs from 'primevue/tabs'
 
-import ClassTimetableWeek from '@/components/ClassTimetableWeek.vue'
-import TimetableGrid from '@/components/TimetableGrid.vue'
-import GermanDateInput from '@/components/GermanDateInput.vue'
-import GermanTimeInput from '@/components/GermanTimeInput.vue'
-import { formatDate } from '@/dateTime'
-import { confirmAction } from '@/confirm'
-import { showNotice } from '@/notice'
-import { useAuthStore } from '@/stores/auth'
+import { errorText } from '@/api/client'
 import {
   WEEKDAYS,
+  accountsResetText,
   addBlock,
   addSlot,
   assignBlock,
@@ -35,7 +28,6 @@ import {
   createBlockPlan,
   createTimetable,
   deleteSlot,
-  formatTime,
   loadOverview,
   resetAccounts,
   updateSlot,
@@ -43,6 +35,15 @@ import {
   type Slot,
   type Weekday
 } from '@/api/planning'
+import ClassTimetableWeek from '@/components/ClassTimetableWeek.vue'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import TimetableGrid from '@/components/TimetableGrid.vue'
+import { confirmAction } from '@/confirm'
+import { formatDate, formatTime } from '@/dateTime'
+import { showNotice } from '@/notice'
+import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -157,6 +158,11 @@ function weekdayLabel(weekday: Weekday): string {
   return WEEKDAYS.find((day) => day.value === weekday)?.label ?? weekday
 }
 
+// Behält die Auswahl, solange es den Eintrag noch gibt, sonst den ersten
+function keepSelection(id: number | null, items: { id: number }[]) {
+  return items.some((item) => item.id === id) ? id : (items[0]?.id ?? null)
+}
+
 async function refresh() {
   overviewRequest?.abort()
   const request = new AbortController()
@@ -166,31 +172,40 @@ async function refresh() {
     if (request.signal.aborted) return
     overview.value = result
     loadError.value = ''
-    selectedTimetableId.value ??= overview.value.timetables[0]?.id ?? null
-    selectedBlockPlanId.value ??= overview.value.blockPlans[0]?.id ?? null
-    selectedClassId.value ??= overview.value.classes[0]?.id ?? null
-  } catch (error) {
+    selectedTimetableId.value = keepSelection(
+      selectedTimetableId.value,
+      result.timetables
+    )
+    selectedBlockPlanId.value = keepSelection(
+      selectedBlockPlanId.value,
+      result.blockPlans
+    )
+    selectedClassId.value = keepSelection(selectedClassId.value, result.classes)
+  } catch {
     if (request.signal.aborted) return
-    loadError.value =
-      error instanceof Error
-        ? error.message
-        : 'Die Planung konnte nicht geladen werden.'
+    loadError.value = 'Die Planung konnte nicht geladen werden.'
     errorRevision.value += 1
   }
 }
 
 // Führt eine Änderung aus, lädt danach die Übersicht neu und zeigt das Ergebnis an
 async function run(action: () => Promise<string>): Promise<boolean> {
+  // Sperre gegen Doppelklick: Die Schaltfläche ist erst nach dem Neuzeichnen gesperrt
+  if (busy.value) return false
   busy.value = true
   actionError.value = ''
   try {
     showNotice(await action())
     await refresh()
+    // Gespeichert ist bereits; nur die Übersicht konnte nicht neu laden
+    if (loadError.value) loadError.value = `Gespeichert. ${loadError.value}`
     window.dispatchEvent(new Event('planning:changed'))
     return true
-  } catch (error) {
-    actionError.value =
-      error instanceof Error ? error.message : 'Die Aktion ist fehlgeschlagen.'
+  } catch (failure) {
+    actionError.value = errorText(
+      failure,
+      'Die Änderung ist fehlgeschlagen. Prüfe die Verbindung.'
+    )
     errorRevision.value += 1
     return false
   } finally {
@@ -214,6 +229,12 @@ async function submitSlot() {
   const timetableId = selectedTimetableId.value
   const roomId = slotForm.roomId
   if (timetableId === null || roomId === null) {
+    return
+  }
+  // Das Backend meldet diesen Fall nur zusammen mit einem fehlenden Raum
+  if (slotForm.startsAt >= slotForm.endsAt) {
+    actionError.value = 'Das Ende muss nach dem Beginn liegen.'
+    errorRevision.value += 1
     return
   }
   if (
@@ -346,10 +367,9 @@ async function submitReset() {
     return
   }
   await run(async () => {
-    const count = await resetAccounts(schoolClass.id, schoolClass.blockPlanId)
-    return count === 1
-      ? 'Konto von 1 Schüler zurückgesetzt.'
-      : `Konten von ${count} Schülern zurückgesetzt.`
+    return accountsResetText(
+      await resetAccounts(schoolClass.id, schoolClass.blockPlanId)
+    )
   })
 }
 
@@ -384,6 +404,11 @@ watch([() => route.query.klasse, () => route.query.datum], () => {
 
 watch(selectedTimetableId, resetSlotForm)
 
+// Eine Fehlermeldung gehört zum Reiter, in dem sie entstand
+watch(activeTab, () => {
+  actionError.value = ''
+})
+
 watch(selectedClassId, () => {
   assignmentForm.blockId = null
   planChangeForm.nextBlockPlanId = null
@@ -408,7 +433,7 @@ onUnmounted(() => {
     <Tabs
       v-if="auth.isAdmin"
       v-model:value="activeTab"
-      class="planning__tabs"
+      class="page-tabs"
       scrollable
       :show-navigators="false"
     >
@@ -435,7 +460,7 @@ onUnmounted(() => {
         Planung wird geladen …
       </p>
 
-      <TabPanels class="planning__panels">
+      <TabPanels>
         <TabPanel value="stundenplan" class="planning__panel">
           <ClassTimetableWeek :active="activeTab === 'stundenplan'" />
 
@@ -860,24 +885,6 @@ onUnmounted(() => {
   margin: 0;
 }
 
-.planning__tabs {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-  --p-tabs-tablist-background: transparent;
-  --p-tabs-tablist-border-color: var(--line);
-  --p-tabs-tab-padding: 0.75rem clamp(0.375rem, 2vw, 1.25rem);
-}
-
-.planning__tabs :deep(.p-tab) {
-  min-height: 44px;
-}
-
-.planning__panels {
-  --p-tabs-tabpanel-background: transparent;
-  --p-tabs-tabpanel-padding: 0;
-}
-
 .planning__panel {
   display: grid;
   gap: 20px;
@@ -888,6 +895,9 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  /* Als Rasterelement wäre die Karte sonst mindestens so breit wie ihr
+     breitester Inhalt, etwa die Blocktabelle oder ein langer Planname */
+  min-width: 0;
   padding: 20px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -943,6 +953,13 @@ onUnmounted(() => {
   flex-direction: row;
   align-items: center;
   gap: 8px;
+}
+
+/* Das Auswahlfeld ist so breit wie der längste Planname; auf schmalen
+   Bildschirmen darf es schmaler werden und den Namen abschneiden */
+.planning__inline,
+.planning__inline select {
+  min-width: 0;
 }
 
 .planning__pair {

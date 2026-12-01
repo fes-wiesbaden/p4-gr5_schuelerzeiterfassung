@@ -79,7 +79,8 @@ class RetentionJobsTest {
     verify(retention).deleteHistory();
     verify(retention).deleteRawScans();
     assertThat(output.getAll())
-        .contains("HISTORY_RETENTION_FAILED", "RAW_SCAN_RETENTION deleted=2")
+        .contains(
+            "HISTORY_RETENTION_FAILED type=IllegalStateException", "RAW_SCAN_RETENTION deleted=2")
         .doesNotContain("04A3B2C1");
   }
 

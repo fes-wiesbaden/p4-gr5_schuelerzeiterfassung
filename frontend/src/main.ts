@@ -30,6 +30,9 @@ const AttendanceTheme = definePreset(Aura, {
   }
 })
 
+// Korrigiert die ARIA-Angaben des PrimeVue-Kalenders: Verweise nur auf ein
+// geöffnetes Panel, kein falsches aria-modal, Tage als Schaltflächen mit
+// ausgeschriebenem Datum
 const calendarDate = new Intl.DateTimeFormat('de-DE', { dateStyle: 'full' })
 const calendarAccessibility: DatePickerPassThroughOptions = {
   dropdown: ({ state, instance }) => ({

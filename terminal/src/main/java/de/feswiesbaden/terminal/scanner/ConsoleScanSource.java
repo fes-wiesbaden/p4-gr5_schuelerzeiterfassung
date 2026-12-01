@@ -19,11 +19,8 @@ public final class ConsoleScanSource implements ScanSource {
     leser.setDaemon(true);
     leser.start();
 
-    // TODO
-    // Ohne eingetragenen seriellen Port steht diese Eingabe zum Testen ohne Hardware bereit
-    System.out.println(
-        "[TODO] Kein serieller Port eingetragen. Scans hier eintippen, zum Beispiel:");
-    System.out.println("[TEST] {\"rfidUid\":\"04A3B2C1\",\"terminalNumber\":23102003}");
+    System.out.println("Kein serieller Port eingetragen. Testscans hier eintippen, zum Beispiel:");
+    System.out.println("{\"rfidUid\":\"04A3B2C1\",\"terminalNumber\":23102003}");
   }
 
   /** Liest Konsolenzeilen und reicht als Scan lesbare JSON-Zeilen an den Empfänger weiter */
