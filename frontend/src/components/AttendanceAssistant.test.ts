@@ -127,7 +127,18 @@ it('erstellt aus der Chatantwort eine Vorschau und bucht erst nach der Bestätig
   })
   expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain(confirmation)
 
+  // Der Fehltag liegt länger als drei Tage zurück: Ohne Zustimmung zur
+  // verspäteten Entschuldigung wird nichts gebucht
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false)
   await click(wrapper, 'Entschuldigung buchen')
+  expect(confirm.mock.lastCall?.[0]).toContain(
+    'Frist überschritten – trotzdem entschuldigen?'
+  )
+  expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain(confirmation)
+
+  confirm.mockReturnValue(true)
+  await click(wrapper, 'Entschuldigung buchen')
+  confirm.mockRestore()
   expect(fetchMock.mock.lastCall?.[0]).toBe(confirmation)
   expect(wrapper.text()).toContain(
     'Entschuldigung für Beispiel, Robin gebucht.'

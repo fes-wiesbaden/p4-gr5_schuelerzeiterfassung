@@ -35,6 +35,7 @@ import {
   toCalendarDate,
   todayInBerlin
 } from '@/dateTime'
+import { confirmLateExcuse, isExcusingStatus } from '@/excuseDeadline'
 import { showNotice } from '@/notice'
 
 type AttendanceRow = DailyStudent & { name: string }
@@ -330,6 +331,7 @@ async function correct(row: AttendanceRow) {
   if (!draft || draft.saving || !isClockTime(draft.time)) return
   const day = displayedDate.value
   const classId = selectedClass.value
+  if (isExcusingStatus(draft.status) && !(await confirmLateExcuse(day))) return
   draft.saving = true
   correctionError.value = ''
   try {

@@ -36,6 +36,7 @@ import {
   toIsoDate,
   todayInBerlin
 } from '@/dateTime'
+import { confirmLateExcuse } from '@/excuseDeadline'
 
 const props = defineProps<{ hint: ExcusalHint }>()
 const emit = defineEmits<{
@@ -285,6 +286,9 @@ async function calculatePreview() {
 async function book() {
   if (!preview.value?.id || !selectedStudent.value || busy.value) return
   const name = personLabel(selectedStudent.value)
+  // Vormerkungen liegen in der Zukunft und können die Frist nicht überschreiten
+  const days = preview.value.impact.days.map(({ date }) => date)
+  if (!(await confirmLateExcuse(days)) || !preview.value?.id) return
   busy.value = true
   error.value = ''
   try {

@@ -27,6 +27,7 @@ import {
   timeHint,
   toCalendarDate
 } from '@/dateTime'
+import { confirmLateExcuse, isExcusingStatus } from '@/excuseDeadline'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ hint: CommandHint; contextClass?: unknown }>()
@@ -283,9 +284,18 @@ function revise() {
   error.value = ''
 }
 
-function confirm() {
-  if (!prepared.value || busy.value) return
-  void perform(prepared.value)
+const excuseCommands = new Set(['excuse_open', 'excuse_school_day'])
+
+async function confirm() {
+  const input = prepared.value
+  if (!input || busy.value) return
+  const excuses =
+    excuseCommands.has(props.hint.key) ||
+    (props.hint.key.startsWith('correct_') && isExcusingStatus(input.status))
+  if (excuses && !(await confirmLateExcuse(input.date ?? ''))) return
+  // Während der Rückfrage kann der Entwurf geändert oder bereits gesendet sein
+  if (prepared.value !== input || busy.value) return
+  void perform(input)
 }
 
 onMounted(load)
