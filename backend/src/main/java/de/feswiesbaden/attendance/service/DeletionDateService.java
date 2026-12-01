@@ -1,7 +1,7 @@
 package de.feswiesbaden.attendance.service;
 
-import de.feswiesbaden.attendance.entities.DeletionDate;
 import de.feswiesbaden.attendance.repository.DeletionDateRepository;
+import de.feswiesbaden.attendance.repository.DeletionDateRepository.DeletionDate;
 import java.time.LocalDate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

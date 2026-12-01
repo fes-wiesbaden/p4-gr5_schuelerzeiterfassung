@@ -69,7 +69,7 @@ class RetentionIntegrationTest extends IntegrationTestBase {
                 Integer.class,
                 expected))
         .isOne();
-    assertThat(deletionDates.getOrCreate(endsOn).getDeleteAfter()).isEqualTo(expected);
+    assertThat(deletionDates.getOrCreate(endsOn).deleteAfter()).isEqualTo(expected);
   }
 
   /** Prüft, dass gleichzeitig angelegte Pläne mit gleichem Ende nur ein Löschdatum erhalten */

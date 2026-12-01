@@ -2,7 +2,6 @@ package de.feswiesbaden.attendance.service;
 
 import static de.feswiesbaden.attendance.config.TimeConfig.berlinToday;
 
-import de.feswiesbaden.attendance.entities.Student;
 import de.feswiesbaden.attendance.repository.StudentRepository;
 import de.feswiesbaden.attendance.repository.StudentRepository.StudentView;
 import java.time.Clock;
@@ -64,14 +63,7 @@ public class StudentService {
   public Long create(Long classId, String firstName, String lastName, LocalDate birthDate) {
     authorization.requireClassManagement(classId, authorization.currentStaff());
     validate(firstName, lastName, birthDate);
-    Student student = new Student();
-    student.setFirstName(firstName.strip());
-    student.setLastName(lastName.strip());
-    student.setBirthDate(birthDate);
-    student.setUnexcusedMinutesAccount(0);
-    student.setExcusedMinutesAccount(0);
-    students.insert(student, classId);
-    return student.getId();
+    return students.insert(classId, firstName.strip(), lastName.strip(), birthDate);
   }
 
   /** Prüft Verwaltungsrechte und ändert Namen und Geburtsdatum des Schülers */

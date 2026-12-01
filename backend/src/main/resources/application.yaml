@@ -9,12 +9,6 @@ spring:
     password: ${DB_PASSWORD:local-development-password}
     hikari:
       connection-init-sql: "SET time_zone = '+00:00'"
-  jpa:
-    open-in-view: false
-    properties:
-      hibernate.jdbc.time_zone: UTC
-    hibernate:
-      ddl-auto: validate
   servlet:
     multipart:
       # Etwas über der fachlichen Grenze von 8 MB, damit die Anwendung selbst 413 meldet

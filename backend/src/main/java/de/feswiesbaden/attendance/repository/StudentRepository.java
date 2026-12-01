@@ -1,15 +1,14 @@
 package de.feswiesbaden.attendance.repository;
 
-import de.feswiesbaden.attendance.entities.SchoolClass;
-import de.feswiesbaden.attendance.entities.Student;
-import jakarta.persistence.EntityManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -29,11 +28,8 @@ public class StudentRepository {
 
   private final JdbcTemplate jdbc;
 
-  private final EntityManager entityManager;
-
-  public StudentRepository(JdbcTemplate jdbc, EntityManager entityManager) {
+  public StudentRepository(JdbcTemplate jdbc) {
     this.jdbc = jdbc;
-    this.entityManager = entityManager;
   }
 
   /** Liefert die Schüler einer Klasse ohne Kartenkennungen nach Nachname und Vorname sortiert */
@@ -130,10 +126,22 @@ public class StudentRepository {
         .findFirst();
   }
 
-  /** Speichert einen neuen Schüler mit Verweis auf die angegebene Klasse */
-  public void insert(Student student, Long classId) {
-    student.setSchoolClass(entityManager.getReference(SchoolClass.class, classId));
-    entityManager.persist(student);
+  /**
+   * Legt einen Schüler in der angegebenen Klasse an und liefert dessen erzeugte ID. Die
+   * Fehlminutenkonten beginnen über die Vorgabe der Datenbank bei 0
+   */
+  public Long insert(Long classId, String firstName, String lastName, LocalDate birthDate) {
+    return new SimpleJdbcInsert(jdbc)
+        .withTableName("student")
+        .usingColumns("school_class_id", "first_name", "last_name", "birth_date")
+        .usingGeneratedKeyColumns("id")
+        .executeAndReturnKey(
+            Map.of(
+                "school_class_id", classId,
+                "first_name", firstName,
+                "last_name", lastName,
+                "birth_date", birthDate))
+        .longValue();
   }
 
   /** Ändert Namen und Geburtsdatum des Schülers */
