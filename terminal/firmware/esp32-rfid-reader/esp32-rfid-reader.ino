@@ -15,7 +15,7 @@
 // Zeilen, die mit "#" beginnen, sind Meldungen für Menschen und werden von
 // JavaFX verworfen.
 //
-// Verkabelung RC522 an ESP32:
+// Verkabelung RC522 an ESP32 (Tabelle in terminal/README.md):
 //     SDA/SS -> GPIO 5     SCK  -> GPIO 18
 //     MOSI   -> GPIO 23    MISO -> GPIO 19
 //     3V3 und GND entsprechend. Reset erfolgt per SPI, ohne ESP32-GPIO.
@@ -53,7 +53,11 @@ void setup() {
   // Werte werden als Bereitschaft gemeldet. Eine Verkabelungsprüfung erfolgt nicht automatisch
   byte version = reader.PCD_ReadRegister(MFRC522::VersionReg);
 
+  // Zweistellig wie in der README, sonst erschiene 0x00 als 0x0
   Serial.print("# RC522 VersionReg 0x");
+  if (version < 0x10) {
+    Serial.print("0");
+  }
   Serial.println(version, HEX);
 
   if (version == 0x00 || version == 0xFF) {

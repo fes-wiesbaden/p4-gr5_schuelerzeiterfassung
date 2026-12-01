@@ -56,10 +56,10 @@ public final class ScanSender {
       return interpret(antwort.statusCode(), antwort.body());
 
     } catch (IOException nichtErreichbar) {
-      return SendResult.retry();
+      return SendResult.RETRY;
     } catch (InterruptedException unterbrochen) {
       Thread.currentThread().interrupt();
-      return SendResult.retry();
+      return SendResult.RETRY;
     }
   }
 
@@ -69,19 +69,18 @@ public final class ScanSender {
    */
   static SendResult interpret(int status, String antwortkoerper) {
     return switch (status) {
-      case 204 -> SendResult.accepted();
+      case 204 -> SendResult.ACCEPTED;
       case 400, 403 ->
-          REJECTED.equals(readCode(antwortkoerper))
-              ? SendResult.rejected(REJECTED)
-              : SendResult.retry();
+          REJECTED.equals(readCode(antwortkoerper)) ? SendResult.REJECTED : SendResult.RETRY;
       case 409 ->
           ALREADY_RECEIVED.equals(readCode(antwortkoerper))
-              ? SendResult.alreadyReceived()
-              : SendResult.retry();
-      default -> SendResult.retry();
+              ? SendResult.ALREADY_RECEIVED
+              : SendResult.RETRY;
+      default -> SendResult.RETRY;
     };
   }
 
+  /** Liest das Feld code aus einem JSON-Antwortkörper oder liefert null */
   private static String readCode(String antwortkoerper) {
     if (antwortkoerper == null || antwortkoerper.isBlank()) {
       return null;

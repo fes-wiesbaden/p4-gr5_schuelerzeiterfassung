@@ -5,7 +5,9 @@ import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
 import javafx.animation.PauseTransition;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -46,6 +48,12 @@ public final class TerminalView {
 
   private final PauseTransition verarbeitenLaeuft = new PauseTransition(MINDESTENS_VERARBEITEN);
 
+  // Ohne Takt bliebe die Uhrzeit im Grundzustand stehen, solange niemand scannt
+  private final Timeline uhrzeitTakt =
+      new Timeline(new KeyFrame(Duration.seconds(15), takt -> aktualisiereUhrzeit()));
+
+  private ScanState angezeigterZustand;
+
   private ScanState naechsterZustand;
 
   private String naechsterCode;
@@ -65,6 +73,8 @@ public final class TerminalView {
 
     zurueckAufBereit.setOnFinished(fertig -> show(ScanState.READY));
     verarbeitenLaeuft.setOnFinished(fertig -> zeigeGemerkten());
+    uhrzeitTakt.setCycleCount(Animation.INDEFINITE);
+    uhrzeitTakt.play();
     show(ScanState.READY);
   }
 
@@ -152,12 +162,13 @@ public final class TerminalView {
 
   /** Setzt Texte, Symbol und Gestaltung für den gewählten Status */
   private void show(ScanState state) {
+    angezeigterZustand = state;
     symbol.setText(state.symbol());
     headline.setText(state.headline());
     hint.setText(state.hint());
     badge.setText(
         switch (state) {
-          case READY -> "Bereit · " + LocalTime.now().format(UHRZEIT) + " Uhr";
+          case READY -> bereitMitUhrzeit();
           case PROCESSING -> "Bitte warten";
           case QUEUED -> "Wird nachgereicht";
           case SUCCESS, ALREADY_RECEIVED, ERROR ->
@@ -166,6 +177,18 @@ public final class TerminalView {
 
     stage.getStyleClass().removeIf(klasse -> klasse.startsWith("state-"));
     stage.getStyleClass().add("state-" + state.name().toLowerCase(Locale.ROOT).replace('_', '-'));
+  }
+
+  /** Hält die Uhrzeit aktuell, solange die Anzeige auf Bereit steht */
+  private void aktualisiereUhrzeit() {
+    if (angezeigterZustand == ScanState.READY) {
+      badge.setText(bereitMitUhrzeit());
+    }
+  }
+
+  /** Liefert den Bereit-Hinweis mit der aktuellen Uhrzeit */
+  private static String bereitMitUhrzeit() {
+    return "Bereit · " + LocalTime.now().format(UHRZEIT) + " Uhr";
   }
 
   /** Baut die Kopfzeile mit dem Titel der Anwendung */

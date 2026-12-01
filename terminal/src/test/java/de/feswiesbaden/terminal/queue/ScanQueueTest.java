@@ -1,10 +1,10 @@
-package de.feswiesbaden.terminal;
+package de.feswiesbaden.terminal.queue;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import de.feswiesbaden.terminal.model.Scan;
-import de.feswiesbaden.terminal.queue.ScanQueue;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
@@ -19,9 +19,9 @@ import org.junit.jupiter.api.io.TempDir;
 /** Prüft die Speicherung offener Scans und den Umgang mit beschädigten Puffereinträgen */
 class ScanQueueTest {
 
-  /** Prüft, dass ID, Kartenkennung und Zeitpunkt eines offenen Scans erhalten bleiben */
+  /** Prüft, dass ID, Kartenkennung und sekundengenauer Zeitpunkt eines Scans erhalten bleiben */
   @Test
-  void behaeltScansBisSieEntferntWerden(@TempDir Path ordner) throws IOException {
+  void behaeltIdKartenkennungUndZeitpunkt(@TempDir Path ordner) throws IOException {
     ScanQueue puffer = new ScanQueue(ordner.resolve("puffer.jsonl"));
     Scan scan = Scan.of("TEST-UID-001", 3);
 
@@ -50,52 +50,36 @@ class ScanQueueTest {
     assertEquals("UID-B", offen.get(0).rfidUid());
   }
 
-  /** Prüft, dass beschädigte Zeilen andere Scans nicht unlesbar machen */
+  /**
+   * Prüft, dass eine beschädigte Zeile die Scans davor und danach lesbar lässt und ihre
+   * Kartenkennung nicht im Log erscheint
+   */
   @Test
-  void ueberspringtKaputteZeilenStattAufzugeben(@TempDir Path ordner) throws IOException {
+  void ueberspringtKaputteZeilenOhneUidImLog(@TempDir Path ordner) throws IOException {
     Path datei = ordner.resolve("puffer.jsonl");
     ScanQueue puffer = new ScanQueue(datei);
-    puffer.add(Scan.of("UID-D", 3));
+    Scan davor = Scan.of("UID-D", 3);
+    puffer.add(davor);
+    String kaputt = "{\"rfidUid\":\"04A3B2C1\",\"terminalNumber\":\"04A3B2C1\"}\n";
+    Files.writeString(datei, kaputt, StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+    Scan danach = Scan.of("UID-E", 3);
+    puffer.add(danach);
 
-    Files.writeString(
-        datei,
-        "das ist kein json" + System.lineSeparator(),
-        StandardCharsets.UTF_8,
-        StandardOpenOption.APPEND);
-    puffer.add(Scan.of("UID-E", 3));
-
-    List<Scan> offen = puffer.pending();
-    assertEquals(2, offen.size());
-    assertTrue(offen.stream().anyMatch(s -> s.rfidUid().equals("UID-E")));
+    ByteArrayOutputStream log = new ByteArrayOutputStream();
+    PrintStream original = System.err;
+    try (PrintStream mitschnitt = new PrintStream(log, true, StandardCharsets.UTF_8)) {
+      System.setErr(mitschnitt);
+      assertEquals(List.of(davor, danach), puffer.pending());
+    } finally {
+      System.setErr(original);
+    }
+    assertTrue(log.toString(StandardCharsets.UTF_8).contains("INVALID_QUEUE_ENTRY"));
+    assertFalse(log.toString(StandardCharsets.UTF_8).contains("04A3B2C1"));
   }
 
   /** Prüft eine leere Warteschlange bei noch nicht vorhandener Pufferdatei */
   @Test
   void istLeerWennNochNichtsGescanntWurde(@TempDir Path ordner) throws IOException {
     assertEquals(0, new ScanQueue(ordner.resolve("gibtsnicht.jsonl")).size());
-  }
-
-  /** Prüft, dass beschädigte Puffereinträge ohne Ausgabe ihrer Kartenkennung behandelt werden */
-  @Test
-  void fehlerhafteScansVerratenKeineUidImLog(@TempDir Path ordner) throws IOException {
-    String uid = "04A3B2C1";
-    Path datei = ordner.resolve("puffer.jsonl");
-    ScanQueue queue = new ScanQueue(datei);
-    Scan scan = Scan.of(uid, 3);
-    queue.add(scan);
-    String corrupt = "{\"rfidUid\":\"" + uid + "\",\"terminalNumber\":\"" + uid + "\"}\n";
-    Files.writeString(datei, corrupt, StandardOpenOption.APPEND);
-    ByteArrayOutputStream log = new ByteArrayOutputStream();
-    PrintStream original = System.err;
-    try (PrintStream capture = new PrintStream(log, true, StandardCharsets.UTF_8)) {
-      System.setErr(capture);
-      assertEquals(List.of(scan), queue.pending());
-      queue.remove(scan.scanId());
-      assertEquals(0, queue.size());
-    } finally {
-      System.setErr(original);
-    }
-    assertTrue(log.toString(StandardCharsets.UTF_8).contains("INVALID_QUEUE_ENTRY"));
-    assertTrue(!log.toString(StandardCharsets.UTF_8).contains(uid));
   }
 }
