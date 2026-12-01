@@ -12,7 +12,10 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
+/** Prüft das zeilenweise Lesen vom seriellen Port */
 class SerialScanSourceTest {
+
+  /** Prüft, dass eine über einen Lesetimeout geteilte Zeile als ein Scan ankommt */
   @Test
   void liestGeteilteJsonZeileNachEinemTimeoutWeiter() throws IOException {
     var data =

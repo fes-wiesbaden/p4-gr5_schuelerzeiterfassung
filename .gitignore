@@ -1,8 +1,6 @@
+/target/
 backend/target/
 terminal/target/
-terminal/terminal.properties
-terminal/scan-puffer.jsonl
-/target/
 frontend/node_modules/
 frontend/dist/
 .local/
@@ -10,13 +8,14 @@ frontend/dist/
 img-screenshots/
 .idea/
 *.iml
-diagramme/*/*.drawio
+*.p12
 
 # Lokale Terminalkonfiguration mit Keystore-Passwort
 terminal/terminal.properties
-# Lokale Warteschlange, enthaelt RFID-UIDs im Klartext
+# Lokale Warteschlange samt Ersatzdatei, enthält RFID-UIDs im Klartext
 terminal/scan-puffer.jsonl
-*.p12
+terminal/scan-puffer.jsonl.tmp
+
 diagramme/**/*.drawio
 diagramme/**/backup/*
 diagramme/**/old/*

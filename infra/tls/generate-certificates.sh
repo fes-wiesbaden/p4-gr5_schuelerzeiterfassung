@@ -2,7 +2,7 @@
 set -eu
 
 cert_dir="${CERT_DIR:-/certs}"
-host="${TLS_HOST:?TLS_HOST must be set}"
+host="${TLS_HOST:?TLS_HOST muss gesetzt sein}"
 host_uid="${HOST_UID:-1000}"
 host_gid="${HOST_GID:-1000}"
 mkdir -p "$cert_dir"
@@ -15,7 +15,7 @@ if [ ! -f "$cert_dir/terminal-proxy.properties" ]; then
 fi
 proxy_token=$(sed -n 's/^attendance\.terminal\.proxy-token=//p' "$cert_dir/terminal-proxy.properties")
 if ! printf '%s' "$proxy_token" | grep -Eq '^[0-9a-f]{64}$'; then
-  echo 'Ungueltiger Terminal-Proxy-Schluessel.' >&2
+  echo 'Ungültiger Terminal-Proxy-Schlüssel.' >&2
   exit 1
 fi
 printf 'proxy_set_header X-Terminal-Proxy-Token "%s";\n' "$proxy_token" \
