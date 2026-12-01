@@ -1,11 +1,11 @@
-// Liest das CSRF-Token aus XSRF-TOKEN. Schreibende Anfragen senden es im Header
-// X-XSRF-TOKEN zurück, damit Spring Security die Anfrage prüfen kann
+// Liest das CSRF-Token aus dem Cookie XSRF-TOKEN. Schreibende Anfragen senden
+// es im Header X-XSRF-TOKEN zurück, damit Spring Security die Anfrage prüfen kann
 function readCsrfToken(): string {
+  const prefix = 'XSRF-TOKEN='
   const cookie = document.cookie
     .split('; ')
-    .find((eintrag) => eintrag.startsWith('XSRF-TOKEN='))
-
-  return cookie ? decodeURIComponent(cookie.split('=')[1]) : ''
+    .find((entry) => entry.startsWith(prefix))
+  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : ''
 }
 
 let handleUnauthorized: () => Promise<void> = async () => {}
@@ -24,10 +24,11 @@ async function request(url: string, options: RequestInit): Promise<Response> {
   return response
 }
 
-function sendJson(
+// Schreibende Anfrage mit CSRF-Header und, falls angegeben, JSON-Inhalt
+function send(
   url: string,
-  method: 'POST' | 'PUT',
-  body: unknown,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body?: unknown,
   signal?: AbortSignal
 ): Promise<Response> {
   return request(url, {
@@ -37,7 +38,7 @@ function sendJson(
       'Content-Type': 'application/json',
       'X-XSRF-TOKEN': readCsrfToken()
     },
-    body: JSON.stringify(body)
+    body: body === undefined ? undefined : JSON.stringify(body)
   })
 }
 
@@ -46,7 +47,7 @@ export function postJson(
   body: unknown,
   signal?: AbortSignal
 ): Promise<Response> {
-  return sendJson(url, 'POST', body, signal)
+  return send(url, 'POST', body, signal)
 }
 
 // Sendet Formulardaten mit Dateien. Den Content-Type samt Trennzeichen setzt
@@ -65,14 +66,11 @@ export function postForm(
 }
 
 export function putJson(url: string, body: unknown): Promise<Response> {
-  return sendJson(url, 'PUT', body)
+  return send(url, 'PUT', body)
 }
 
 export function deleteResource(url: string): Promise<Response> {
-  return request(url, {
-    method: 'DELETE',
-    headers: { 'X-XSRF-TOKEN': readCsrfToken() }
-  })
+  return send(url, 'DELETE')
 }
 
 export function getJson(url: string, signal?: AbortSignal): Promise<Response> {
@@ -116,6 +114,12 @@ export const API_ERRORS: Record<string, string> = {
   INVALID_ATTENDANCE_DATE:
     'Für dieses Datum ist die Änderung nicht möglich. Prüfe das Datum.',
   INVALID_ATTENDANCE_STATUS: 'Dieser Status ist hier nicht möglich.',
+  INVALID_PLANNED_ATTENDANCE_DATE:
+    'Vormerken lässt sich nur ein künftiger Zeitraum bis zum Ende der übernächsten Woche.',
+  INVALID_PLANNED_ATTENDANCE_STATUS:
+    'Vormerken lassen sich nur „Entschuldigt“ und „Betrieblich entschuldigt“.',
+  INVALID_PLANNED_ATTENDANCE_TIME:
+    'In diesem Zeitraum ist kein Unterricht geplant.',
   INVALID_STATUS_TIME:
     'Die Uhrzeit passt nicht: Korrekturen gelten nur am gewählten Tag bis jetzt, künftige Zeiträume werden vorgemerkt – beides zusammen geht nicht in einem Schritt.',
   OVERLAPPING_PLANNED_ATTENDANCE_STATUS:
@@ -198,6 +202,16 @@ export function apiErrorMessage(
   return (code && (overrides[code] ?? API_ERRORS[code])) || fallback
 }
 
+// Text für einen abgefangenen Fehler. Eigene Fehler tragen bereits einen
+// deutschen Hinweis; Fehler des Browsers wie eine fehlende Verbindung
+// (TypeError) oder eine unlesbare Antwort (SyntaxError) erhalten den Text der
+// Aufrufstelle statt einer englischen Meldung
+export function errorText(failure: unknown, fallback: string): string {
+  if (failure instanceof TypeError || failure instanceof SyntaxError)
+    return fallback
+  return failure instanceof Error ? failure.message : fallback
+}
+
 // Schreibt Daten und liefert die Antwort des Backends, etwa `{ changed }`.
 // Abgelehnte Änderungen werfen einen Fehler mit verständlichem Hinweis
 export async function changeData(
@@ -205,14 +219,7 @@ export async function changeData(
   method: 'POST' | 'PUT' | 'DELETE',
   body?: unknown
 ): Promise<{ changed?: boolean } | null> {
-  const response = await request(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-XSRF-TOKEN': readCsrfToken()
-    },
-    body: JSON.stringify(body)
-  })
+  const response = await send(url, method, body)
   if (response.ok)
     return response.status === 204 ? null : response.json().catch(() => null)
   const problem = await readProblem(response)

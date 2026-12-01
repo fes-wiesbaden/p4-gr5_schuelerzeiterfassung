@@ -70,6 +70,13 @@ const returnTo = computed(() =>
               : {}
         }
 )
+// Die Historie öffnet den Tag aus der Live-Ansicht oder eine verlinkte Woche,
+// etwa aus dem Stundenplan oder von Klassenlotse
+const historyDate = computed(() => {
+  const { datum, woche } = route.query
+  if (typeof datum === 'string') return datum
+  return typeof woche === 'string' ? woche : undefined
+})
 
 watch(
   () => props.studentId,
@@ -85,7 +92,7 @@ watch(
     actionError.value = ''
     loading.value = true
     if (!Number.isSafeInteger(id) || id < 1) {
-      error.value = 'Schüler nicht gefunden.'
+      error.value = 'Schüler nicht gefunden oder kein Zugriff.'
       loading.value = false
       return
     }
@@ -308,37 +315,23 @@ async function remove() {
             </dd>
           </div>
         </dl>
-        <p
-          v-if="student.unexcusedPartialMinutes !== undefined"
-          class="certificate-note"
-        >
+        <p class="certificate-note">
           Teilweise gefehlt (ohne ganze Fehltage):
           {{ student.unexcusedPartialMinutes }} Min. unentschuldigt ·
-          {{ student.excusedPartialMinutes ?? 0 }} Min. entschuldigt. Je volle
-          45 Minuten zählt eine Stunde, der Rest verfällt nicht, sondern wird
+          {{ student.excusedPartialMinutes }} Min. entschuldigt. Je volle 45
+          Minuten zählt eine Stunde, der Rest verfällt nicht, sondern wird
           weiter gesammelt. Ganze Fehltage zählen nur als Tag, nicht zusätzlich
           als Stunden.
         </p>
       </section>
 
       <StudentAttendanceHistory
-        :key="student.id"
         :student-id="student.id"
         :revision="attendanceRevision"
-        :initial-date="
-          typeof route.query.datum === 'string'
-            ? route.query.datum
-            : typeof route.query.woche === 'string'
-              ? route.query.woche
-              : undefined
-        "
+        :initial-date="historyDate"
         @corrected="reloadStudent"
       />
-      <StudentRfidCards
-        v-if="auth.isAdmin"
-        :key="student.id"
-        :student-id="student.id"
-      />
+      <StudentRfidCards v-if="auth.isAdmin" :student-id="student.id" />
     </template>
   </section>
 </template>

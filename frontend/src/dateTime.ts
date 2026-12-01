@@ -1,5 +1,21 @@
 export const timePattern = '(?:[01][0-9]|2[0-3]):[0-5][0-9]'
-export const timeWithSecondsPattern = timePattern + '(?::[0-5][0-9])?'
+
+// Gemeinsame Hinweise für Datums- und Zeitfelder
+export const dateHint = 'Gib ein gültiges Datum im Format TT.MM.JJJJ ein.'
+export const timeHint =
+  'Gib die Uhrzeit im Format HH:MM ein, zum Beispiel 08:00.'
+
+const clockTime = new RegExp(`^${timePattern}$`)
+
+// Prüft eine Uhrzeit im Format HH:MM
+export function isClockTime(value: string): boolean {
+  return clockTime.test(value)
+}
+
+// Zeigt Uhrzeiten als HH:MM, auch wenn die Daten Sekunden enthalten
+export function formatTime(time: string): string {
+  return /^\d{2}:\d{2}:\d{2}$/.test(time) ? time.slice(0, 5) : time
+}
 
 export function toCalendarDate(value: string): Date | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
@@ -14,6 +30,14 @@ export function toIsoDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+// Verschiebt ein ISO-Datum um ganze Tage; ein ungültiges Datum ergibt ''
+export function addDays(iso: string, days: number): string {
+  const date = toCalendarDate(iso)
+  if (!date) return ''
+  date.setDate(date.getDate() + days)
+  return toIsoDate(date)
 }
 
 export function formatDate(iso: string): string {

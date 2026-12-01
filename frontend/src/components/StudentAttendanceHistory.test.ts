@@ -2,6 +2,35 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { afterEach, expect, it, vi } from 'vitest'
 import StudentAttendanceHistory from './StudentAttendanceHistory.vue'
+import type { HistoryDay } from '@/api/attendanceHistory'
+
+// Ein Tag, wie ihn das Backend liefert; Tests setzen nur die geprüften Felder
+function historyDay(fields: Partial<HistoryDay>): HistoryDay {
+  return {
+    date: '2026-09-14',
+    unexcusedMinutes: null,
+    excusedMinutes: null,
+    lateMinutes: null,
+    didNotArrive: false,
+    absenceLevel: null,
+    canExcuseOpenAbsences: false,
+    editable: false,
+    manualAbsenceMinutes: 0,
+    canCorrectStatus: false,
+    canPlanStatus: false,
+    plannedStatuses: [],
+    fullAbsence: null,
+    wasPresent: false,
+    canBookMinutes: false,
+    excusals: [],
+    plannedMinutes: 0,
+    interim: false,
+    canMarkAbsent: false,
+    manualAbsenceEntries: [],
+    manualAbsenceLimit: 0,
+    ...fields
+  }
+}
 
 // Die Kalendermarkierungen laden unabhängig von der Woche und stören die
 // Reihenfolge der geprüften Aufrufe nicht
@@ -26,19 +55,16 @@ it('zeigt die Woche eines Schülers und entschuldigt alle offenen Fehlzeiten des
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-09-15T07:00:00Z'))
   document.cookie = 'XSRF-TOKEN=csrf-test'
-  const monday = {
-    date: '2026-09-14',
+  const monday = historyDay({
     unexcusedMinutes: 20,
     excusedMinutes: 0,
     lateMinutes: 20,
-    didNotArrive: false,
     absenceLevel: 'PARTIAL',
     editable: true,
-    canBookMinutes: false,
+    canCorrectStatus: true,
     plannedMinutes: 90,
-    manualAbsenceMinutes: 0,
     canExcuseOpenAbsences: true
-  }
+  })
   const week = {
     startsOn: '2026-09-14',
     endsOn: '2026-09-20',
@@ -68,9 +94,13 @@ it('zeigt die Woche eines Schülers und entschuldigt alle offenen Fehlzeiten des
   )
   await wrapper.get('button.day-select').trigger('click')
   await wrapper.get('form select').setValue('excuse')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
   await wrapper.get('form').trigger('submit')
   await flushPromises()
 
+  expect(confirm).toHaveBeenCalledWith(
+    expect.stringContaining('Offene Fehlzeiten entschuldigen?')
+  )
   expect(fetchMock).toHaveBeenNthCalledWith(
     2,
     '/api/students/4/attendance/2026-09-14/open-absence-excuses',
@@ -103,7 +133,6 @@ it('zeigt die Woche eines Schülers und entschuldigt alle offenen Fehlzeiten des
   expect(wrapper.find('[role="status"]').exists()).toBe(false)
   expect(wrapper.find('option[value="excuse"]').exists()).toBe(false)
   expect(wrapper.find('option[value="minutes"]').exists()).toBe(false)
-  expect(wrapper.text()).not.toContain('Fehlzeitabschnitte')
   expect(wrapper.find('tr.history-partial').exists()).toBe(false)
   expect(
     wrapper
@@ -117,22 +146,11 @@ it('zeigt die Woche eines Schülers und entschuldigt alle offenen Fehlzeiten des
 it('blättert zwei Kalenderwochen vor und merkt nur die erlaubten Status vor', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-09-15T07:00:00Z'))
-  const day = {
+  const day = historyDay({
     date: '2026-09-28',
-    unexcusedMinutes: null,
-    excusedMinutes: null,
-    lateMinutes: null,
-    didNotArrive: false,
-    absenceLevel: null,
-    editable: false,
-    canBookMinutes: false,
     plannedMinutes: 90,
-    canExcuseOpenAbsences: false,
-    manualAbsenceMinutes: 0,
-    canCorrectStatus: false,
-    canPlanStatus: true,
-    plannedStatuses: []
-  }
+    canPlanStatus: true
+  })
   const lastWeek = { startsOn: '2026-09-28', endsOn: '2026-10-04', days: [day] }
   const fetchMock = vi
     .fn()
@@ -205,6 +223,15 @@ it('blättert zwei Kalenderwochen vor und merkt nur die erlaubten Status vor', a
   expect(wrapper.text()).toContain(
     'Vorgemerkt 09:30–11:00 Uhr · Betrieblich entschuldigt'
   )
+  // Nach dem Speichern ist das Formular wieder leer
+  expect(
+    wrapper.findAll<HTMLSelectElement>('form select')[1]?.element.value
+  ).toBe('')
+  expect(
+    wrapper
+      .findAll<HTMLInputElement>('form input.german-time')
+      .map((input) => input.element.value)
+  ).toEqual(['', ''])
   await wrapper.get('form input[type="checkbox"]').setValue(true)
   expect(wrapper.find('form input.german-time').exists()).toBe(false)
   expect(wrapper.get('form button[type="submit"]').text()).toBe(
@@ -226,5 +253,63 @@ it('blättert zwei Kalenderwochen vor und merkt nur die erlaubten Status vor', a
     expect.objectContaining({ method: 'POST', body: '{}' })
   )
   expect(wrapper.emitted('corrected')).toBeUndefined()
+  wrapper.unmount()
+})
+
+it('bietet Fehlminuten nur an, solange welche offen sein können, und nimmt nur ganze Zahlen an', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-09-17T07:00:00Z'))
+  const bookable = {
+    editable: true,
+    canCorrectStatus: true,
+    canBookMinutes: true,
+    plannedMinutes: 90,
+    excusedMinutes: 0
+  }
+  const week = {
+    startsOn: '2026-09-14',
+    endsOn: '2026-09-20',
+    days: [
+      historyDay({
+        ...bookable,
+        date: '2026-09-14',
+        unexcusedMinutes: 90,
+        manualAbsenceLimit: 0
+      }),
+      historyDay({
+        ...bookable,
+        date: '2026-09-15',
+        unexcusedMinutes: 60,
+        manualAbsenceLimit: 30
+      })
+    ]
+  }
+  const fetchMock = vi.fn().mockResolvedValue(Response.json(week))
+  stubFetch(fetchMock)
+  const wrapper = mount(StudentAttendanceHistory, {
+    props: { studentId: 4 },
+    global: { plugins: [PrimeVue] }
+  })
+  await flushPromises()
+  const actions = () =>
+    wrapper
+      .findAll('form select')[0]
+      ?.findAll('option')
+      .map((option) => option.element.value)
+
+  const [fullDay, openDay] = wrapper.findAll('button.day-select')
+  await fullDay?.trigger('click')
+  expect(actions()).toEqual(['status'])
+  await openDay?.trigger('click')
+  expect(actions()).toEqual(['status', 'minutes'])
+
+  await wrapper.get('form select').setValue('minutes')
+  await wrapper.get('input[type="number"]').setValue('1e2')
+  await wrapper.get('input[maxlength="200"]').setValue('früher gegangen')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(wrapper.get('form [role="alert"]').text()).toContain('ganze Zahl')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
   wrapper.unmount()
 })

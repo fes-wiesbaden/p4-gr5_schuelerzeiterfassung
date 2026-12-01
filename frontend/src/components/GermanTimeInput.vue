@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import InputText from 'primevue/inputtext'
-import { timePattern, timeWithSecondsPattern } from '@/dateTime'
 
-defineProps<{ label: string; seconds?: boolean; required?: boolean }>()
+import { timePattern } from '@/dateTime'
+
+defineProps<{ label: string; required?: boolean }>()
 const value = defineModel<string>({ default: '' })
 const field = ref<{ $el: HTMLInputElement }>()
 
@@ -25,14 +26,10 @@ function showError(event: Event) {
     type="text"
     class="german-time"
     :aria-label="label"
-    :pattern="seconds ? timeWithSecondsPattern : timePattern"
-    :title="
-      seconds
-        ? 'Uhrzeit im Format HH:MM oder HH:MM:SS eingeben.'
-        : 'Uhrzeit im Format HH:MM eingeben.'
-    "
+    :pattern="timePattern"
+    title="Uhrzeit im Format HH:MM eingeben."
     placeholder="HH:MM"
-    :maxlength="seconds ? 8 : 5"
+    maxlength="5"
     :required="required"
     @invalid="showError"
   />

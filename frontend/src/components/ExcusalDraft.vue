@@ -1,12 +1,8 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
-import GermanDateInput from './GermanDateInput.vue'
-import { STATUS_LABELS } from '@/api/attendance'
-import GermanTimeInput from './GermanTimeInput.vue'
 
 import {
   AssistantRequestError,
@@ -19,8 +15,13 @@ import {
   type ExcusalScope,
   type ExcusalStatus
 } from '@/api/assistant'
-import { loadClasses, todayInBerlin, type SchoolClass } from '@/api/attendance'
-import { loadData } from '@/api/client'
+import {
+  loadClasses,
+  STATUS_LABELS,
+  todayInBerlin,
+  type SchoolClass
+} from '@/api/attendance'
+import { errorText, loadData } from '@/api/client'
 import {
   classOfNamedStudent,
   matchesName,
@@ -28,7 +29,18 @@ import {
   studentLabel,
   type Student as StudentRecord
 } from '@/api/students'
-import { formatDate, timePattern, toCalendarDate, toIsoDate } from '@/dateTime'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import {
+  dateHint,
+  formatDate,
+  formatTime,
+  isClockTime,
+  timeHint,
+  toCalendarDate,
+  toIsoDate
+} from '@/dateTime'
 
 const props = defineProps<{ hint: ExcusalHint }>()
 const emit = defineEmits<{
@@ -41,19 +53,20 @@ type Student = Pick<
   'id' | 'firstName' | 'lastName' | 'birthDate'
 >
 
+// Übernimmt nur gültige Angaben aus dem Chat, sonst bleibt das Feld leer
+function hintedDate(value?: string | null) {
+  return value && toCalendarDate(value) ? value : ''
+}
+
+function hintedTime(value?: string | null) {
+  const time = formatTime(value ?? '')
+  return isClockTime(time) ? time : ''
+}
+
 const today = todayInBerlin()
-const clockTime = new RegExp(`^${timePattern}$`)
-const date = ref(
-  toCalendarDate(props.hint.date ?? '') ? (props.hint.date ?? '') : ''
-)
-const startsAt = ref(
-  /^\d{2}:\d{2}$/.test(props.hint.startsAt ?? '')
-    ? (props.hint.startsAt ?? '')
-    : ''
-)
-const endsAt = ref(
-  /^\d{2}:\d{2}$/.test(props.hint.endsAt ?? '') ? (props.hint.endsAt ?? '') : ''
-)
+const date = ref(hintedDate(props.hint.date))
+const startsAt = ref(hintedTime(props.hint.startsAt))
+const endsAt = ref(hintedTime(props.hint.endsAt))
 const scope = ref<ExcusalScope>(
   props.hint.scope ??
     (props.hint.endDate
@@ -62,9 +75,7 @@ const scope = ref<ExcusalScope>(
         ? 'time'
         : 'day')
 )
-const endDate = ref(
-  toCalendarDate(props.hint.endDate ?? '') ? (props.hint.endDate ?? '') : ''
-)
+const endDate = ref(hintedDate(props.hint.endDate))
 const reason = ref((props.hint.reason ?? '').slice(0, 250))
 const status = ref<ExcusalStatus>(props.hint.status ?? 'ENTSCHULDIGT')
 const hasCertificate = computed({
@@ -93,25 +104,22 @@ const previewPanel = ref<HTMLElement>()
 const selectedStudent = computed(() =>
   students.value.find(({ id }) => id === studentId.value)
 )
-const timeHint = 'Gib die Uhrzeit im Format HH:MM ein, zum Beispiel 08:00.'
 // Erster Grund, der eine Vorschau verhindert. Leer bedeutet: alles vollständig
 const previewProblem = computed(() => {
   if (!classId.value) return 'Wähle zuerst eine Klasse aus.'
   if (!studentId.value) return 'Wähle eine Schülerin oder einen Schüler aus.'
   const dateLabel = scope.value === 'range' ? 'Erster Tag' : 'Datum'
-  if (!date.value)
-    return `„${dateLabel}“: Gib ein gültiges Datum im Format TT.MM.JJJJ ein.`
+  if (!date.value) return `„${dateLabel}“: ${dateHint}`
   if (scope.value === 'time') {
     if (date.value > today)
       return 'Bestimmte Uhrzeiten lassen sich nur für heute oder vergangene Tage entschuldigen. Wähle für kommende Tage den Umfang „Ganzer Schultag“.'
-    if (!clockTime.test(startsAt.value)) return `„Von“: ${timeHint}`
-    if (!clockTime.test(endsAt.value)) return `„Bis“: ${timeHint}`
+    if (!isClockTime(startsAt.value)) return `„Von“: ${timeHint}`
+    if (!isClockTime(endsAt.value)) return `„Bis“: ${timeHint}`
     if (startsAt.value >= endsAt.value)
       return '„Bis“ muss nach „Von“ liegen. Prüfe die beiden Uhrzeiten.'
   }
   if (scope.value === 'range') {
-    if (!endDate.value)
-      return '„Letzter Tag“: Gib ein gültiges Datum im Format TT.MM.JJJJ ein.'
+    if (!endDate.value) return `„Letzter Tag“: ${dateHint}`
     if (endDate.value <= date.value)
       return 'Der letzte Tag muss nach dem ersten Tag liegen. Wähle für einen einzelnen Tag den Umfang „Ganzer Schultag“.'
     if (status.value !== 'MIT_ATTEST_ENTSCHULDIGT')
@@ -270,8 +278,7 @@ async function calculatePreview() {
     await nextTick()
     previewPanel.value?.scrollIntoView?.({ block: 'nearest' })
   } catch (failure) {
-    error.value =
-      failure instanceof Error ? failure.message : 'Vorschau fehlgeschlagen.'
+    error.value = errorText(failure, 'Vorschau fehlgeschlagen.')
   } finally {
     busy.value = false
   }
@@ -284,8 +291,7 @@ async function book() {
   try {
     emit('confirmed', await confirmExcusal(preview.value.id))
   } catch (failure) {
-    error.value =
-      failure instanceof Error ? failure.message : 'Buchung fehlgeschlagen.'
+    error.value = errorText(failure, 'Buchung fehlgeschlagen.')
     if (
       failure instanceof AssistantRequestError &&
       failure.status >= 400 &&

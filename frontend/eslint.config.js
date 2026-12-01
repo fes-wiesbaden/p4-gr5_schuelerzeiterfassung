@@ -11,9 +11,12 @@ export default [
       parser: vueParser,
       parserOptions: { parser: tseslint.parser }
     },
+    // Zeilenumbrüche und leere Elemente formatiert Prettier; diese Regeln
+    // würden sonst dessen Ausgabe bemängeln
     rules: {
       'vue/max-attributes-per-line': 'off',
-      'vue/singleline-html-element-content-newline': 'off'
+      'vue/singleline-html-element-content-newline': 'off',
+      'vue/html-self-closing': ['warn', { html: { void: 'always' } }]
     }
   },
   { ignores: ['dist/', 'node_modules/'] }

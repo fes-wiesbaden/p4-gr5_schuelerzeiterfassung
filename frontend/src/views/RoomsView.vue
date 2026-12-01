@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import InputText from 'primevue/inputtext'
 import MasterDataList from '@/components/MasterDataList.vue'
+
 type Row = { id: number; roomNumber: string; terminalId: number | null }
+
 const columns = [
   {
     field: 'terminalId' as const,
@@ -9,17 +11,21 @@ const columns = [
     format: (row: Row) => row.terminalId?.toString() ?? 'Nicht zugeordnet'
   }
 ]
-function label(r: Row) {
-  return r.roomNumber
+
+function label(row: Row) {
+  return row.roomNumber
 }
 </script>
+
 <template>
   <MasterDataList
     url="/api/rooms"
     editable
     can-create
     title="Räume"
+    entry-name="Raum"
     column-title="Raumnummer"
+    search-placeholder="Raum suchen"
     :label="label"
     :columns="columns"
   >

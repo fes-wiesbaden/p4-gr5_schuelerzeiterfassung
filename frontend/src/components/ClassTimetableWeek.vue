@@ -6,6 +6,7 @@ import { useAuthStore } from '@/stores/auth'
 import Button from 'primevue/button'
 import { loadClasses, todayInBerlin, type SchoolClass } from '@/api/attendance'
 import {
+  allCancelled,
   cancelLessons,
   formatTime,
   loadClassSchedule,
@@ -53,10 +54,11 @@ const yearLabel = computed(() => {
     shown.getMonth() >= 7 ? shown.getFullYear() : shown.getFullYear() - 1
   return `Schuljahr ${start}/${String(start + 1).slice(-2)}`
 })
-const isCurrentWeek = computed(() => {
-  const now = todayInBerlin()
-  return days.value.some((day) => day.date === now) || date.value === now
-})
+// Kalenderwochen laufen von Montag bis Sonntag, auch am Wochenende ist die
+// angezeigte Woche also die aktuelle
+const isCurrentWeek = computed(
+  () => weekLabel.value === formatCalendarWeek(todayInBerlin())
+)
 const weekBlock = computed(() =>
   schedule.value?.blocks.find((block) =>
     days.value.some(
@@ -70,33 +72,37 @@ const nextBlock = computed(() => {
     ? schedule.value?.blocks.find((block) => block.startsOn > friday)
     : undefined
 })
-const classRequest = new AbortController()
+let classRequest: AbortController | undefined
 const selectedClass = computed(() =>
   classes.value?.find((item) => item.id === classId.value)
 )
 
-function useRouteSelection() {
+function applyRouteSelection() {
   const requestedClass = classes.value?.find(
-    (item) => String(item.id) === route?.query.klasse
+    (item) => String(item.id) === route.query.klasse
   )
   classId.value =
     requestedClass?.id ??
     classes.value?.find((item) => item.id === classId.value)?.id ??
     classes.value?.[0]?.id
-  const requestedDate = route?.query.datum
+  const requestedDate = route.query.datum
   if (typeof requestedDate === 'string' && toCalendarDate(requestedDate))
     date.value = requestedDate
 }
 
 async function fetchClasses() {
+  // Nur die neueste Anfrage zählt, eine überholte Antwort wird verworfen
+  classRequest?.abort()
+  const request = new AbortController()
+  classRequest = request
   classError.value = ''
   try {
-    const visible = await loadClasses(classRequest.signal)
-    if (classRequest.signal.aborted) return
+    const visible = await loadClasses(request.signal)
+    if (request.signal.aborted) return
     classes.value = visible
-    useRouteSelection()
+    applyRouteSelection()
   } catch {
-    if (!classRequest.signal.aborted)
+    if (!request.signal.aborted)
       classError.value = 'Klassen konnten nicht geladen werden.'
   }
 }
@@ -124,10 +130,9 @@ const changing = ref(false)
 const cancelError = ref('')
 // Händische Fehlminuten an Tagen mit neuem Ausfall: bitte prüfen
 const manualHints = ref<ManualAbsenceHint[]>([])
-const weekCancelled = computed(() => {
-  const lessons = days.value.flatMap((day) => day.lessons)
-  return lessons.length > 0 && lessons.every((lesson) => lesson.cancelled)
-})
+const weekCancelled = computed(() =>
+  allCancelled(days.value.flatMap((day) => day.lessons))
+)
 
 function pastNote(dates: string[]) {
   return dates.some((day) => day <= todayInBerlin())
@@ -244,7 +249,11 @@ async function jumpToNextBlock() {
   blockSelect.value?.focus()
 }
 
-watch(() => [route?.query.klasse, route?.query.datum], useRouteSelection)
+watch(() => [route.query.klasse, route.query.datum], applyRouteSelection)
+// Die Hinweise auf händische Fehlminuten gehören zur bisherigen Klasse
+watch(classId, () => {
+  manualHints.value = []
+})
 watch([classId, scheduleRevision], async ([id], _previous, onCleanup) => {
   schedule.value = undefined
   scheduleError.value = ''
@@ -287,7 +296,7 @@ onMounted(() => {
   window.addEventListener('management:changed', fetchClasses)
 })
 onUnmounted(() => {
-  classRequest.abort()
+  classRequest?.abort()
   window.removeEventListener('planning:changed', reloadPlan)
   window.removeEventListener('management:changed', fetchClasses)
 })
@@ -309,7 +318,8 @@ onUnmounted(() => {
       </div>
       <label v-if="classes?.length">
         Klasse
-        <select v-model="classId">
+        <!-- Während ein Ausfall gespeichert wird, bleibt die Klasse fest -->
+        <select v-model="classId" :disabled="changing">
           <option v-for="item in classes" :key="item.id" :value="item.id">
             {{ item.classCode }}
           </option>
@@ -498,8 +508,8 @@ onUnmounted(() => {
   justify-content: space-between;
 }
 
-.class-week__header h2,
-p {
+.class-week h2,
+.class-week p {
   margin: 0;
 }
 

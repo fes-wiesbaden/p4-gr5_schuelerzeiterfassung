@@ -2,17 +2,23 @@
 import InputText from 'primevue/inputtext'
 import MasterDataList from '@/components/MasterDataList.vue'
 import { personLabel } from '@/api/students'
+
 type Row = { id: number; firstName: string; lastName: string; username: string }
-function label(r: Row) {
-  return `${personLabel(r)} (${r.username})`
+
+function label(row: Row) {
+  return `${personLabel(row)} (${row.username})`
 }
 </script>
+
 <template>
   <MasterDataList
     url="/api/teachers"
     editable
     can-create
     title="Lehrkräfte"
+    entry-name="Lehrkraft"
+    column-title="Name"
+    search-placeholder="Name oder Benutzername suchen"
     :label="label"
   >
     <template #form="{ row }">

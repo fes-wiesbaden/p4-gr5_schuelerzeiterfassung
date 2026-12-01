@@ -15,3 +15,14 @@ Object.defineProperty(window, 'scrollTo', {
   writable: true,
   value: () => {}
 })
+
+// JSDOM kennt showModal und close des dialog-Elements nicht
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true
+}
+HTMLDialogElement.prototype.close = function () {
+  this.open = false
+}
+
+// JSDOM zeichnet nicht und meldet sonst einen Fehler für das Funkenbild
+HTMLCanvasElement.prototype.getContext = () => null

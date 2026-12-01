@@ -25,6 +25,14 @@
   --danger: #8c3038;
   --danger-soft: #fff2f2;
   --danger-line: #f0b4b4;
+  /* Gefüllte Schaltflächen für folgenreiche Aktionen */
+  --danger-strong: #a3323c;
+  --success: #14602f;
+  --success-soft: #e7f6ec;
+  --success-line: #bfe8cc;
+  --warning: #6b3a00;
+  --warning-soft: #fff5e7;
+  --warning-line: #f1d9a8;
   --radius: 14px;
 
   font-family: 'DM Sans', 'Noto Sans', system-ui, sans-serif;
@@ -65,6 +73,7 @@ h1 {
   min-width: 0;
   flex-wrap: wrap;
 }
+
 select {
   min-height: 44px;
   max-width: 100%;
@@ -75,6 +84,7 @@ select {
   border-radius: 10px;
   background: var(--surface);
 }
+
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
@@ -123,9 +133,11 @@ select {
   h1 {
     font-size: 1.65rem;
   }
+
   .class-filter {
     width: 100%;
   }
+
   .class-filter select {
     flex: 1;
     min-width: 0;

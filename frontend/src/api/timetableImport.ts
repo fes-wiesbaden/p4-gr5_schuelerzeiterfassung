@@ -1,5 +1,6 @@
 import { ref, watch } from 'vue'
 
+import { todayInBerlin } from './attendance'
 import {
   API_ERRORS,
   apiErrorMessage,
@@ -7,7 +8,7 @@ import {
   postJson,
   readProblem
 } from './client'
-import type { Weekday } from './planning'
+import type { SlotInput, Weekday } from './planning'
 
 export interface DraftSlot {
   weekday: Weekday
@@ -62,7 +63,7 @@ export interface TimetableDraft {
   target?: ClassTarget
 }
 
-export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 
 const storageKey = 'stundenplan-entwurf'
@@ -113,6 +114,22 @@ export function imageProblem(file: File): string {
   return ''
 }
 
+// Prüft den Gültigkeitszeitraum des neuen Plans. Eine bestehende Klasse erhält
+// ihn frühestens ab morgen; eine neue Klasse hat keine Vergangenheit, ihr Plan
+// darf sofort gelten. Leer bedeutet: Der Zeitraum passt
+export function validityProblem(
+  validFrom: string,
+  validUntil: string,
+  existingClass: boolean
+): string {
+  if (!validFrom) return 'Wähle, ab wann der Plan gilt.'
+  if (existingClass && validFrom <= todayInBerlin())
+    return 'Der Plan kann frühestens ab morgen gelten – vergangene Tage bleiben unverändert.'
+  if (validUntil && validUntil < validFrom)
+    return 'Das Ende darf nicht vor dem Beginn liegen.'
+  return ''
+}
+
 // Lässt den Stundenplan vom Bild ablesen. Gespeichert wird dabei nichts
 export async function readTimetableImage(
   file: File,
@@ -136,23 +153,7 @@ export async function readTimetableImage(
       )
     )
   }
-  const draft = (await response.json()) as TimetableDraft
-  return {
-    ...draft,
-    classCode: draft.classCode ?? null,
-    classId: draft.classId ?? null,
-    classes: draft.classes ?? [],
-    blockPlans: draft.blockPlans ?? []
-  }
-}
-
-export interface ImportSlot {
-  weekday: Weekday
-  startsAt: string
-  endsAt: string
-  roomId: number
-  subject: string | null
-  teacherId: number | null
+  return (await response.json()) as TimetableDraft
 }
 
 export class TimetableImportError extends Error {
@@ -181,22 +182,23 @@ const importErrors: Record<string, string> = {
     'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.'
 }
 
-// Legt den geprüften Entwurf als neuen Stundenplan an – ganz oder gar nicht
+// Klasse des Imports: bestehende Klasse, neu anzulegende Klasse oder keine
 export type ImportClass =
   | { id: number; validFrom: string; validUntil: string | null }
   | {
       classCode: string
       classTeacherId: number
       blockPlanId: number
-      validFrom: string | null
+      validFrom: string
       validUntil: string | null
     }
   | null
 
+// Legt den geprüften Entwurf als neuen Stundenplan an – ganz oder gar nicht
 export async function importTimetable(
   name: string,
-  slots: ImportSlot[],
-  schoolClass: ImportClass = null
+  slots: SlotInput[],
+  schoolClass: ImportClass
 ): Promise<number> {
   const session = draftSession
   if (!session)

@@ -7,13 +7,17 @@ import { ref, onMounted } from 'vue'
 import { loadData } from '@/api/client'
 import { personLabel } from '@/api/students'
 import { useAuthStore } from '@/stores/auth'
-const auth = useAuthStore()
+
 type Option = { id: number; name: string }
 type Options = { blockPlans: Option[]; timetables: Option[] }
+type Row = { id: number; classCode: string; classTeacherId: number }
+
+const auth = useAuthStore()
 const options = ref<Options>()
 const error = ref('')
 const loading = ref(true)
 const teachers = ref<{ id: number; firstName: string; lastName: string }[]>([])
+
 async function loadOptions() {
   error.value = ''
   loading.value = true
@@ -28,11 +32,12 @@ async function loadOptions() {
   }
 }
 onMounted(loadOptions)
-type Row = { id: number; classCode: string; classTeacherId: number }
-function label(r: Row) {
-  return r.classCode
+
+function label(row: Row) {
+  return row.classCode
 }
 </script>
+
 <template>
   <PageError :message="error">
     <Button
@@ -48,8 +53,8 @@ function label(r: Row) {
     :editable="auth.isAdmin"
     :can-create="Boolean(options)"
     title="Klassen"
-    column-title="Klasse"
     entry-name="Klasse"
+    column-title="Klasse"
     search-placeholder="Klasse suchen"
     extra-title="Direkt öffnen"
     :label="label"
@@ -57,9 +62,11 @@ function label(r: Row) {
     <template #extra="{ row }">
       <RouterLink :to="{ name: 'live-anwesenheit', query: { klasse: row.id } }">
         Anwesenheit heute
+        <span class="visually-hidden">{{ row.classCode }}</span>
       </RouterLink>
       <RouterLink :to="{ name: 'planung', query: { klasse: row.id } }">
         Stundenplan
+        <span class="visually-hidden">{{ row.classCode }}</span>
       </RouterLink>
     </template>
     <template #name="{ row }">
@@ -84,12 +91,12 @@ function label(r: Row) {
         Klassenleitung
         <select name="classTeacherId" required>
           <option
-            v-for="o in teachers"
-            :key="o.id"
-            :value="o.id"
-            :selected="row?.classTeacherId === o.id"
+            v-for="teacher in teachers"
+            :key="teacher.id"
+            :value="teacher.id"
+            :selected="row?.classTeacherId === teacher.id"
           >
-            {{ personLabel(o) }}
+            {{ personLabel(teacher) }}
           </option>
         </select>
       </label>
@@ -100,16 +107,24 @@ function label(r: Row) {
       <label v-if="!row && options">
         Blockplan
         <select name="blockPlanId" required>
-          <option v-for="o in options.blockPlans" :key="o.id" :value="o.id">
-            {{ o.name }}
+          <option
+            v-for="plan in options.blockPlans"
+            :key="plan.id"
+            :value="plan.id"
+          >
+            {{ plan.name }}
           </option>
         </select>
       </label>
       <label v-if="!row && options">
         Stundenplan
         <select name="timetableId" required>
-          <option v-for="o in options.timetables" :key="o.id" :value="o.id">
-            {{ o.name }}
+          <option
+            v-for="timetable in options.timetables"
+            :key="timetable.id"
+            :value="timetable.id"
+          >
+            {{ timetable.name }}
           </option>
         </select>
       </label>

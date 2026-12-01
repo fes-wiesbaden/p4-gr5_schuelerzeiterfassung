@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
 
+import PageError from '@/components/PageError.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -15,21 +15,24 @@ const username = ref('')
 const password = ref('')
 const passwordVisible = ref(false)
 
+// Ziel nach der Anmeldung: das vom Router im Parameter weiter gemerkte Ziel.
+// Erlaubt sind nur Pfade dieser Anwendung, keine Adressen wie //beispiel.de
+function nextPage() {
+  const target = route.query.weiter
+  return typeof target === 'string' &&
+    target.startsWith('/') &&
+    !target.startsWith('//')
+    ? target
+    : { name: 'live-anwesenheit' }
+}
+
 async function handleSubmit() {
   passwordVisible.value = false
   if (!(await auth.login(username.value, password.value))) {
     password.value = ''
     return
   }
-
-  // Das vom Router im Parameter weiter gespeicherte Ziel nach erfolgreicher Anmeldung öffnen
-  const ziel = route.query.weiter
-  if (typeof ziel === 'string') {
-    router.replace(ziel)
-    return
-  }
-
-  router.replace({ name: 'live-anwesenheit' })
+  await router.replace(nextPage())
 }
 </script>
 
@@ -162,7 +165,7 @@ async function handleSubmit() {
   display: grid;
   place-items: center;
   background: #e9def7;
-  color: #51348e;
+  color: var(--accent-ink);
   box-shadow: 0 14px 30px #26154154;
   transform: translate(-44%, -40%) rotate(13deg);
 }

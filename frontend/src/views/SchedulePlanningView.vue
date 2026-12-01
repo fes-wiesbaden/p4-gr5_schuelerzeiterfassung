@@ -157,6 +157,11 @@ function weekdayLabel(weekday: Weekday): string {
   return WEEKDAYS.find((day) => day.value === weekday)?.label ?? weekday
 }
 
+// Behält die Auswahl, solange es den Eintrag noch gibt, sonst den ersten
+function keepSelection(id: number | null, items: { id: number }[]) {
+  return items.some((item) => item.id === id) ? id : (items[0]?.id ?? null)
+}
+
 async function refresh() {
   overviewRequest?.abort()
   const request = new AbortController()
@@ -166,9 +171,15 @@ async function refresh() {
     if (request.signal.aborted) return
     overview.value = result
     loadError.value = ''
-    selectedTimetableId.value ??= overview.value.timetables[0]?.id ?? null
-    selectedBlockPlanId.value ??= overview.value.blockPlans[0]?.id ?? null
-    selectedClassId.value ??= overview.value.classes[0]?.id ?? null
+    selectedTimetableId.value = keepSelection(
+      selectedTimetableId.value,
+      result.timetables
+    )
+    selectedBlockPlanId.value = keepSelection(
+      selectedBlockPlanId.value,
+      result.blockPlans
+    )
+    selectedClassId.value = keepSelection(selectedClassId.value, result.classes)
   } catch (error) {
     if (request.signal.aborted) return
     loadError.value =

@@ -1,7 +1,9 @@
 import { deleteResource, loadData, postJson } from './client'
 
+// Ein Tag der Wochenhistorie wie im Backend-Record HistoryDay
 export interface HistoryDay {
   date: string
+  // null an Tagen ohne berechnete Fehlzeit, etwa in der Zukunft
   unexcusedMinutes: number | null
   excusedMinutes: number | null
   lateMinutes: number | null
@@ -12,32 +14,32 @@ export interface HistoryDay {
   manualAbsenceMinutes: number
   canCorrectStatus: boolean
   canPlanStatus: boolean
-  fullAbsence?: 'ABWESEND' | 'ENTSCHULDIGT' | null
-  wasPresent?: boolean
+  plannedStatuses: {
+    startsAt: string
+    endsAt: string
+    status: 'ENTSCHULDIGT' | 'BETRIEBLICH_ENTSCHULDIGT'
+  }[]
+  fullAbsence: 'ABWESEND' | 'ENTSCHULDIGT' | null
+  wasPresent: boolean
   canBookMinutes: boolean
-  // Geplante Unterrichtsminuten des Tages
-  plannedMinutes: number
-  // Noch zulässige händische Fehlminuten: geplanter Unterricht abzüglich der
-  // bereits berechneten und händischen Fehlminuten
-  manualAbsenceLimit?: number
-  // Wirksame händische Einträge des Tages samt Vermerk
-  manualAbsenceEntries?: { minutes: number; note: string | null }[]
-  // Zwischenstand eines noch laufenden Unterrichtstags
-  interim?: boolean
-  // ABWESEND ist trotz erfasster Anwesenheit zulässig, wenn kein Scan vorliegt
-  canMarkAbsent?: boolean
-  excusals?: {
+  excusals: {
     startsAt: string
     endsAt: string
     status:
       'ENTSCHULDIGT' | 'BETRIEBLICH_ENTSCHULDIGT' | 'MIT_ATTEST_ENTSCHULDIGT'
     reason: string | null
   }[]
-  plannedStatuses: {
-    startsAt: string
-    endsAt: string
-    status: 'ENTSCHULDIGT' | 'BETRIEBLICH_ENTSCHULDIGT'
-  }[]
+  // Geplante Unterrichtsminuten des Tages
+  plannedMinutes: number
+  // Zwischenstand eines noch laufenden Unterrichtstags
+  interim: boolean
+  // ABWESEND ist trotz erfasster Anwesenheit zulässig, wenn kein Scan vorliegt
+  canMarkAbsent: boolean
+  // Wirksame händische Einträge des Tages samt Vermerk
+  manualAbsenceEntries: { minutes: number; note: string | null }[]
+  // Noch zulässige händische Fehlminuten: geplanter Unterricht abzüglich der
+  // bereits berechneten und händischen Fehlminuten
+  manualAbsenceLimit: number
 }
 
 export interface HistoryWeek {

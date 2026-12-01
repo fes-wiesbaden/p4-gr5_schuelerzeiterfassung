@@ -27,7 +27,9 @@ export interface LogPage<T> {
   total: number
 }
 
-// Ereignistypen wie im Backend-Enum AuditEventType
+// Ereignistypen wie im Backend-Enum AuditEventType. Das Backend sortiert die
+// Spalte „Ereignis“ alphabetisch nach diesen Texten (LogRepository.AUDIT_SORT);
+// ein geänderter Text braucht dort die passende Reihenfolge
 export const EVENT_LABELS = {
   SCAN: 'Scan',
   STATUS_CHANGE: 'Statuskorrektur',

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
 import DatePicker from 'primevue/datepicker'
-import InputText from 'primevue/inputtext'
 
-import { parseGermanDate, toCalendarDate, toIsoDate } from '@/dateTime'
+import {
+  dateHint,
+  parseGermanDate,
+  toCalendarDate,
+  toIsoDate
+} from '@/dateTime'
 
 const props = defineProps<{
   label: string
@@ -33,7 +37,7 @@ function setDate(date: unknown) {
 function validationMessage(text: string) {
   if (!text.trim()) return ''
   const iso = parseGermanDate(text)
-  if (!iso) return 'Gib ein gültiges Datum im Format TT.MM.JJJJ ein.'
+  if (!iso) return dateHint
   if (props.max && iso > props.max)
     return 'Das Datum darf nicht in der Zukunft liegen.'
   return ''
@@ -92,7 +96,8 @@ function chooseDate() {
       @focus="restoreRejected($event.target as HTMLInputElement)"
       @date-select="chooseDate"
     />
-    <InputText v-if="name" :name="name" :model-value="value" type="hidden" />
+    <!-- Übergibt einem umgebenden Formular das ISO-Datum -->
+    <input v-if="name" type="hidden" :name="name" :value="value" />
     <small v-if="hint" class="german-date__hint" role="alert">{{ hint }}</small>
   </span>
 </template>

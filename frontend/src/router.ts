@@ -161,7 +161,9 @@ setUnauthorizedHandler(async () => {
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
 
-  // Prüft den Anmeldestatus vor dem Seitenwechsel, falls er noch nicht geladen wurde
+  // Prüft den Anmeldestatus vor dem Seitenwechsel, falls er noch nicht geladen
+  // wurde. Der Stundenplan-Entwurf gehört zur aktuellen Anmeldung und prüft
+  // sie deshalb jedes Mal neu
   if (!auth.sessionChecked || to.name === 'stundenplan-entwurf') {
     await auth.loadCurrentUser()
   }

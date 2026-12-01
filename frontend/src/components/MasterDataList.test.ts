@@ -2,10 +2,22 @@ import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
 import { expect, it, vi } from 'vitest'
 import { ref } from 'vue'
+import { notice } from '@/notice'
 import MasterDataList from './MasterDataList.vue'
 import { pageErrorTarget } from './PageError.vue'
 
 type Row = { id: number; name: string }
+
+const rooms = {
+  url: '/api/rooms',
+  title: 'Räume',
+  entryName: 'Raum',
+  columnTitle: 'Raumnummer',
+  searchPlaceholder: 'Raum suchen',
+  editable: true,
+  canCreate: true,
+  label: (row: { id: number }) => (row as Row).name
+}
 
 function pendingResponse() {
   let resolve!: (response: Response) => void
@@ -37,13 +49,7 @@ it('zeigt wiederholte Speicherfehler am Seitenanfang und behält die Eingaben', 
       plugins: [PrimeVue],
       provide: { [pageErrorTarget]: ref(pageErrors) }
     },
-    props: {
-      url: '/api/rooms',
-      title: 'Räume',
-      editable: true,
-      canCreate: true,
-      label: (row: { id: number }) => (row as Row).name
-    },
+    props: rooms,
     slots: { form: '<input name="roomNumber">' }
   })
   try {
@@ -84,6 +90,9 @@ it('behält den Filter beim Klassenwechsel und ignoriert verspätete Antworten',
     props: {
       url: '/api/classes/1/students',
       title: 'Schüler',
+      entryName: 'Schüler',
+      columnTitle: 'Name',
+      searchPlaceholder: 'Name suchen',
       editable: false,
       label: (row: { id: number }) => (row as Row).name
     },
@@ -108,5 +117,44 @@ it('behält den Filter beim Klassenwechsel und ignoriert verspätete Antworten',
   expect(results.attributes()).not.toHaveProperty('inert')
   expect(results.text()).toContain('Schüler C')
   expect(results.text()).not.toContain('Schüler B')
+  wrapper.unmount()
+})
+
+it('ändert und löscht einen Eintrag unter seiner eigenen Adresse', async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json([{ id: 7, name: 'R01' }]))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json([{ id: 7, name: 'R02' }]))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json([]))
+  vi.stubGlobal('fetch', fetchMock)
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const wrapper = mount(MasterDataList, {
+    global: { plugins: [PrimeVue] },
+    props: rooms,
+    slots: { form: '<input name="roomNumber" value="R02">' }
+  })
+  await flushPromises()
+
+  await wrapper.get('button[aria-label="Bearbeiten: R01"]').trigger('click')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    2,
+    '/api/rooms/7',
+    expect.objectContaining({ method: 'PUT', body: '{"roomNumber":"R02"}' })
+  )
+  expect(notice.value).toBe('Änderung gespeichert.')
+
+  await wrapper.get('button[aria-label="Löschen: R02"]').trigger('click')
+  await flushPromises()
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    4,
+    '/api/rooms/7',
+    expect.objectContaining({ method: 'DELETE' })
+  )
+  expect(notice.value).toBe('Raum gelöscht.')
+  expect(wrapper.text()).toContain('Keine Einträge vorhanden.')
   wrapper.unmount()
 })

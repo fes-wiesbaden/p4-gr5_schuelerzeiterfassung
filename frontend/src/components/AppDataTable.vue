@@ -13,6 +13,8 @@ defineProps<{
 </script>
 
 <template>
+  <!-- Die ARIA-Rollen erhalten die Tabellensemantik, wenn eine Seite die Zeilen
+       auf schmalen Bildschirmen als Raster anzeigt (Live-Anwesenheit) -->
   <div class="app-table-scroll">
     <table class="app-table" role="table">
       <caption class="visually-hidden">

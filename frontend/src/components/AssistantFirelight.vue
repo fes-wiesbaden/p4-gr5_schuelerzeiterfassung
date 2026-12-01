@@ -7,6 +7,8 @@ const frameWidth = 216
 const frameHeight = 190
 const origin = { x: 166, y: 142 }
 
+// Feste, über den Index verteilte Werte statt Zufall: Die Funken sehen bei
+// jedem Laden gleich aus
 const sparks = Array.from({ length: 27 }, (_, index) => {
   const fraction = ((index * 17) % 29) / 29
   return {
@@ -92,17 +94,11 @@ function draw(now: number) {
   frame = requestAnimationFrame(draw)
 }
 
+// Zeichnet die Funken nur, solange die Bewegung erlaubt und sichtbar ist
 function syncPlayback() {
   cancelAnimationFrame(frame)
   const layer = canvas.value
-  if (
-    !layer ||
-    typeof CanvasRenderingContext2D === 'undefined' ||
-    props.paused ||
-    reducedMotion.matches ||
-    document.hidden
-  )
-    return
+  if (!layer || props.paused || reducedMotion.matches || document.hidden) return
   const scale = Math.min(window.devicePixelRatio || 1, 2)
   layer.width = Math.round(frameWidth * scale)
   layer.height = Math.round(frameHeight * scale)

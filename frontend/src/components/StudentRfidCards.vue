@@ -39,7 +39,7 @@ async function updateCard(remove: boolean) {
   } catch (failure) {
     error.value =
       failure instanceof TypeError
-        ? 'Der Server ist nicht erreichbar.'
+        ? 'Die Karte konnte nicht geändert werden. Prüfe die Verbindung.'
         : (failure as Error).message
   } finally {
     saving.value = false

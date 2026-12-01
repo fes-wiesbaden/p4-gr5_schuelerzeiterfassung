@@ -42,19 +42,34 @@ describe('LiveAttendanceView', () => {
     // 08:00 Berliner Sommerzeit
     vi.setSystemTime(new Date('2026-09-14T06:00:00Z'))
     vi.stubGlobal('fetch', fetchMock)
-    fetchMock.mockImplementation(async (url: string, options: RequestInit) => {
-      if (url === '/api/classes') return respond(200, classes)
-      if (url === '/api/attendance/current-class')
-        return respond(200, { classId: 2, serverTime: '2026-09-14T06:00:00Z' })
-      if (options?.method === 'POST') return respond(200, { changed: true })
-      return respond(200, day)
-    })
+    serve((_, options) =>
+      options?.method === 'POST'
+        ? respond(200, { changed: true })
+        : respond(200, day)
+    )
   })
 
   afterEach(() => {
     vi.useRealTimers()
     fetchMock.mockReset()
   })
+
+  // Beantwortet Klassenliste und Vorauswahl; alle übrigen Abrufe übernimmt `answer`
+  function serve(
+    answer: (
+      url: string,
+      options?: RequestInit
+    ) => Response | Promise<Response>,
+    current: object = { classId: 2, serverTime: '2026-09-14T06:00:00Z' }
+  ) {
+    fetchMock.mockImplementation(async (url: string, options?: RequestInit) =>
+      url === '/api/classes'
+        ? respond(200, classes)
+        : url === '/api/attendance/current-class'
+          ? respond(200, current)
+          : answer(url, options)
+    )
+  }
 
   async function mountView() {
     const wrapper = mount(LiveAttendanceView, {
@@ -89,13 +104,10 @@ describe('LiveAttendanceView', () => {
   })
 
   it('fällt ohne laufenden Unterricht auf die erste Klasse zurück', async () => {
-    fetchMock.mockImplementation(async (url: string) =>
-      url === '/api/classes'
-        ? respond(200, classes)
-        : url === '/api/attendance/current-class'
-          ? respond(200, { classId: null, serverTime: '2026-09-14T06:00:00Z' })
-          : respond(200, day)
-    )
+    serve(() => respond(200, day), {
+      classId: null,
+      serverTime: '2026-09-14T06:00:00Z'
+    })
     await mountView()
 
     expect(attendanceCalls(fetchMock)).toEqual([
@@ -138,6 +150,62 @@ describe('LiveAttendanceView', () => {
   })
 
   it.each([
+    ['nur eine händische Anwesenheit vorliegt', true, 'ABWESEND'],
+    ['inzwischen eine Karte gescannt wurde', false, 'ANWESEND']
+  ])(
+    'behält „Abwesend“ beim Polling nur, solange %s',
+    async (_, canMarkAbsent, expected) => {
+      const present = {
+        ...day[0],
+        status: 'ANWESEND',
+        unexcusedMinutes: 0,
+        wasPresent: true,
+        canMarkAbsent: true
+      }
+      serve(() => respond(200, [present]))
+      const wrapper = await mountView()
+      const select = wrapper.find('form.correction select')
+      await select.setValue('ABWESEND')
+      fetchMock.mockImplementation(async () =>
+        respond(200, [{ ...present, canMarkAbsent }])
+      )
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      await flushPromises()
+
+      expect((select.element as HTMLSelectElement).value).toBe(expected)
+    }
+  )
+
+  it('zeigt nach schnellem Hin- und Herblättern den zuletzt gewählten Tag', async () => {
+    let answerPreviousDay: (response: Response) => void = () => {}
+    const wrapper = await mountView()
+    fetchMock.mockImplementation(async (url: string) =>
+      url.includes('/attendance?date=2026-09-13')
+        ? new Promise<Response>((resolve) => (answerPreviousDay = resolve))
+        : respond(200, day)
+    )
+    const button = (label: string) =>
+      wrapper.get(`button[aria-label="${label}"]`)
+
+    await button('Vorheriger Tag').trigger('click')
+    await button('Nächster Tag').trigger('click')
+    await flushPromises()
+    answerPreviousDay(respond(200, [{ ...day[0], lastName: 'Vortag' }]))
+    await flushPromises()
+
+    expect(attendanceCalls(fetchMock)).toEqual([
+      '/api/classes/2/attendance?date=2026-09-14',
+      '/api/classes/2/attendance?date=2026-09-13',
+      '/api/classes/2/attendance?date=2026-09-14'
+    ])
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toMatchObject({
+      query: { datum: '2026-09-14' }
+    })
+    expect(wrapper.text()).not.toContain('Vortag')
+  })
+
+  it.each([
     ['den Status', 'select', 'ENTSCHULDIGT'],
     ['die Uhrzeit', 'input', '07:45']
   ])('behält bearbeitet %s beim Polling', async (_, field, value) => {
@@ -155,13 +223,10 @@ describe('LiveAttendanceView', () => {
   it('richtet Tag und vorbelegte Uhrzeit an der Serverzeit statt an der Browseruhr aus', async () => {
     // Browseruhr geht 30 Minuten vor und steht schon auf dem Folgetag
     vi.setSystemTime(new Date('2026-09-14T22:20:00Z'))
-    fetchMock.mockImplementation(async (url: string) =>
-      url === '/api/classes'
-        ? respond(200, classes)
-        : url === '/api/attendance/current-class'
-          ? respond(200, { classId: 2, serverTime: '2026-09-14T21:50:00Z' })
-          : respond(200, day)
-    )
+    serve(() => respond(200, day), {
+      classId: 2,
+      serverTime: '2026-09-14T21:50:00Z'
+    })
     const wrapper = await mountView()
 
     expect(attendanceCalls(fetchMock)).toEqual([
@@ -230,7 +295,7 @@ describe('LiveAttendanceView', () => {
     await wrapper.find('form.correction').trigger('submit')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Bitte Verbindung prüfen')
+    expect(wrapper.text()).toContain('Prüfe die Verbindung')
   })
 
   it('lädt bei manuellem Aktualisieren sofort neu', async () => {
@@ -303,18 +368,6 @@ describe('LiveAttendanceView', () => {
     expect(notice.value).not.toContain('gespeichert')
   })
 
-  it('behält beim fehlgeschlagenen Polling die letzte Anzeige und meldet den Fehler', async () => {
-    const wrapper = await mountView()
-    fetchMock.mockImplementationOnce(async () => respond(500, {}))
-
-    await vi.advanceTimersByTimeAsync(30_000)
-
-    expect(wrapper.get('[role="alert"]').text()).toContain(
-      'konnte nicht geladen werden'
-    )
-    expect(wrapper.text()).toContain('Beispiel, Erika')
-  })
-
   it('wechselt nach Mitternacht beim nächsten Abruf auf den neuen Tag', async () => {
     await mountView()
 
@@ -326,27 +379,26 @@ describe('LiveAttendanceView', () => {
     )
   })
 
-  it('bleibt nach Mitternacht bei gescheitertem Abruf beim Vortag mit Änderungsformular', async () => {
+  it('behält bei gescheitertem Abruf nach Mitternacht den Vortag samt Änderungsformular und meldet den Fehler', async () => {
     const wrapper = await mountView()
     fetchMock.mockImplementationOnce(async () => respond(500, {}))
 
     vi.setSystemTime(new Date('2026-09-14T22:00:30Z'))
     await vi.advanceTimersByTimeAsync(30_000)
 
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      'konnte nicht geladen werden'
+    )
+    expect(wrapper.text()).toContain('Beispiel, Erika')
     expect(wrapper.find('form.correction').exists()).toBe(true)
   })
 
-  it('zeigt während des Ladens keinen Hinweis auf fehlenden Tagesstatus', async () => {
-    fetchMock.mockImplementation(async (url: string) =>
-      url === '/api/classes'
-        ? respond(200, classes)
-        : url === '/api/attendance/current-class'
-          ? respond(200, { classId: 2, serverTime: '2026-09-14T06:00:00Z' })
-          : new Promise<Response>(() => {})
-    )
+  it('zeigt während des Ladens den Ladehinweis und keine leere Liste', async () => {
+    serve(() => new Promise<Response>(() => {}))
     const wrapper = await mountView()
 
-    expect(wrapper.text()).not.toContain('kein Tagesstatus')
+    expect(wrapper.text()).toContain('Anwesenheit wird geladen')
+    expect(wrapper.text()).not.toContain('keine Anwesenheitsdaten')
   })
 
   it('zeigt eine abgelehnte Statusänderung verständlich an', async () => {
