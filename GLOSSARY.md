@@ -35,7 +35,16 @@ Die je Person aufsummierten entschuldigten und unentschuldigten Fehlminuten eine
 Ein für einen künftigen Zeitraum eingetragener Status, etwa eine angekündigte Entschuldigung.
 
 **Kartenkennung**:
-Die Nummer der RFID-Karte einer Person.
+Die Nummer der RFID-Karte einer Person, technisch ihre RFID-UID.
+
+**Terminal**:
+Das Kartenlesegerät eines Raums, an dem Schülerinnen und Schüler ihre Karte auflegen. Jedes Terminal gehört genau einem Raum.
+
+**Kartenscan**:
+Das Auflegen einer Karte an einem **Terminal** zu einem bestimmten Zeitpunkt. Ein gültiger Kartenscan zählt für die laufende oder, beim **frühen Einstechen**, für die nächste Unterrichtszeit im Raum des Terminals.
+
+**Rohscan**:
+Die unveränderte Aufzeichnung eines eingegangenen **Kartenscans** mit **Kartenkennung** und Zeitpunkt, getrennt von der Anwesenheit. Sie wird nach 14 Tagen gelöscht.
 
 **Händische Fehlminuten**:
 Von einer Lehrkraft zusätzlich eingetragene unentschuldigte Fehlminuten eines Unterrichtstags mit einem Pflichtvermerk von höchstens 200 Zeichen. Sie sind auf die geplanten Unterrichtsminuten des Tages abzüglich der bereits berechneten Fehlminuten begrenzt und lassen sich wieder entfernen, auch an einem vollständig ausgefallenen Tag.

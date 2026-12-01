@@ -59,24 +59,23 @@ Commits und Pushes erfolgen nur mit ausdrücklicher Freigabe.
 
 ## Qualitätsprüfungen
 
-Das Projekt verwendet System-Maven; ein Maven Wrapper ist nicht eingecheckt. Befehle werden aus dem Repository-Hauptverzeichnis ausgeführt:
+Das Projekt verwendet System-Maven; ein Maven Wrapper ist nicht eingecheckt. Befehle werden aus dem Repository-Hauptverzeichnis ausgeführt. Damit Wartezeit und doppelte Prüfungen klein bleiben, gilt diese Reihenfolge:
 
-1. Spotless und Checkstyle ausführen
-2. Betroffene Test gezielt ausführen
-3. Nach dem Review vollständig Backend-Build ausführen
-Grund: Unnötige Wartezeit und redundante Prüfungen minimieren.
+1. Spotless und Checkstyle ausführen.
+2. Betroffene Tests gezielt ausführen.
+3. Nach dem Review den vollständigen Build des Moduls ausführen.
 
 ```sh
 # Backend: schnelle Prüfungen
 mvn -pl backend spotless:check
 mvn -pl backend org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:check "-Dcheckstyle.config.location=config/checkstyle/checkstyle.xml"
 
-# Backend: gezielter Test und vollständiger Build
+# Backend: gezielter Test und vollständiger Build (verify enthält spotless:check)
 mvn -pl backend "-Dtest=Testklasse#testmethode" test
-mvn -pl backend spotless:check verify
+mvn -pl backend verify
 
-# Terminal: Formatierung, Tests und Build
-mvn -pl terminal spotless:check verify
+# Terminal: Tests und Build (verify enthält spotless:check)
+mvn -pl terminal verify
 mvn -pl terminal org.apache.maven.plugins:maven-checkstyle-plugin:3.6.0:check "-Dcheckstyle.config.location=$PWD/backend/config/checkstyle/checkstyle.xml"
 
 # Frontend-Abhängigkeiten und Prüfungen
@@ -88,9 +87,24 @@ npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
-Die Backend-Integrationstests verwenden MySQL 8 über Testcontainers und benötigen Docker; H2 ist kein Ersatz. Checkstyle erfasst Produktions- und Testquellen beider Java-Module. Formatierung bei Bedarf mit `mvn -pl 'backend,terminal' spotless:apply` korrigieren und danach erneut prüfen.
+Die Backend-Integrationstests verwenden MySQL 8 über Testcontainers und benötigen Docker; H2 ist kein Ersatz. Der Test der Terminalidentität startet zusätzlich einen nginx-Container mit `infra/nginx/development.conf` und erzeugt seine Zertifikate mit `infra/tls/generate-certificates.sh`; dafür braucht er `sh`, OpenSSL 3 und `keytool` aus dem JDK. Diese Zertifikate sind nur Testdaten.
 
-JavaFX-Tests benötigen eine Anzeige. Unter Linux ohne Desktop `xvfb-run -a mvn -pl terminal spotless:check verify` verwenden.
+Checkstyle erfasst Produktions- und Testquellen beider Java-Module. Formatierung bei Bedarf mit `mvn -pl 'backend,terminal' spotless:apply` korrigieren und danach erneut prüfen.
+
+JavaFX-Tests benötigen eine Anzeige. Unter Linux ohne Desktop `xvfb-run -a mvn -pl terminal verify` verwenden.
+
+Die Zertifikatserzeugung lässt sich ohne laufendes Backend oder Frontend prüfen:
+
+```sh
+docker compose build tls-init
+docker compose run --rm --no-deps --entrypoint /usr/local/bin/test-generate-certificates tls-init
+```
+
+Für die TLS-Verbindungsprüfung müssen Infrastruktur, lokales Backend und Frontend laufen:
+
+```sh
+sh scripts/verify-local-tls.sh
+```
 
 Zusätzlich nach Änderungsumfang prüfen:
 
@@ -106,14 +120,6 @@ Der Workflow [Quality checks](.github/workflows/quality.yml) startet bei Pushes 
 - Terminal: Spotless, Checkstyle, JavaFX-Tests unter Xvfb und Build;
 - Frontend: ESLint, Prettier, TypeScript-Typecheck, Vitest und Buildprüfung.
 
-Security-Scans sind derzeit nicht Bestandteil der Pipeline.
+Auf `main` lädt er die Backend-JAR und den Frontend-Build als Artefakte hoch. Der Workflow [Release terminal Maven project](.github/workflows/release-terminal.yml) startet bei Tags `terminal-v*`, wiederholt die Terminalprüfungen und veröffentlicht ein ZIP mit Terminal-JAR und Laufzeitbibliotheken als GitHub-Release.
 
-Frontend und Backend werden ausschließlich lokal gestartet. Die Qualitätspipeline prüft weiterhin die Builds.
-
-Die lokale Compose-Umgebung startet MySQL und den mTLS-Proxy:
-
-```sh
-docker compose up --build -d
-```
-
-Backend und Frontend laufen lokal. Einrichtung und Start stehen in der [README](README.md#lokal-debuggen).
+Security-Scans sind derzeit nicht Bestandteil der Pipeline. Backend und Frontend werden nicht von der CI betrieben, sondern lokal gestartet; Einrichtung und Start stehen in der [README](README.md#starten).
