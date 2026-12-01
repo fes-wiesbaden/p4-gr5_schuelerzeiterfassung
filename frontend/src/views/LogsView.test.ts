@@ -82,11 +82,11 @@ describe('LogsView', () => {
       .find((element) => element.text().includes('Klasse'))!
   }
 
-  it('zeigt Lehrkräften nur die RawScans der letzten sieben Berliner Tage', async () => {
+  it('zeigt Lehrkräften nur die Rohscans der letzten sieben Berliner Tage', async () => {
     const wrapper = await mountAs('lehrkraft')
 
-    expect(wrapper.text()).toContain('RawScans')
-    expect(wrapper.text()).not.toContain('Audit-Logs')
+    expect(wrapper.text()).toContain('Rohscans')
+    expect(wrapper.text()).not.toContain('Änderungsprotokoll')
     expect(wrapper.text()).toContain('Beispiel, Erika')
     expect(wrapper.find('.p-paginator').exists()).toBe(false)
     expect(urls().map((url) => url.pathname)).toEqual(['/api/logs/raw-scans'])
@@ -106,13 +106,13 @@ describe('LogsView', () => {
     expect(params.get('to')).toBe('2026-04-04T22:00:00.000Z')
   })
 
-  it('lädt die Audit-Logs erst beim Öffnen ihres Reiters', async () => {
+  it('lädt das Änderungsprotokoll erst beim Öffnen ihres Reiters', async () => {
     const wrapper = await mountAs('admin')
     expect(urls().map((url) => url.pathname)).toEqual(['/api/logs/raw-scans'])
 
     const tab = wrapper
       .findAll('[role="tab"]')
-      .find((element) => element.text() === 'Audit-Logs')!
+      .find((element) => element.text() === 'Änderungsprotokoll')!
     await tab.trigger('click')
     await flushPromises()
     expect(urls().map((url) => url.pathname)).toEqual([
