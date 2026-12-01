@@ -1,24 +1,7 @@
 <script setup lang="ts">
-import PageError, { pageErrorTarget } from '@/components/PageError.vue'
-import { provide, computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
-import {
-  imageProblem,
-  readTimetableImage,
-  timetableDraft,
-  type ClassTarget,
-  type TimetableDraft
-} from '@/api/timetableImport'
-import TimetableClassQuestion from './TimetableClassQuestion.vue'
-import AssistantCommandDraft from './AssistantCommandDraft.vue'
-import {
-  commands,
-  commandFor,
-  type CommandHint,
-  type CommandResult
-} from '@/api/assistantCommands'
 import Button from 'primevue/button'
-import InputText from 'primevue/inputtext'
 import Textarea from 'primevue/textarea'
 
 import {
@@ -30,23 +13,42 @@ import {
   type ExcusalHint,
   type ExcusalImpact
 } from '@/api/assistant'
+import {
+  commands,
+  commandFor,
+  type CommandHint,
+  type CommandResult
+} from '@/api/assistantCommands'
+import { errorText } from '@/api/client'
+import {
+  IMAGE_TYPES,
+  imageProblem,
+  readTimetableImage,
+  timetableDraft,
+  type ClassTarget,
+  type TimetableDraft
+} from '@/api/timetableImport'
+import AssistantCommandDraft from '@/components/AssistantCommandDraft.vue'
+import AssistantFirelight from '@/components/AssistantFirelight.vue'
+import ExcusalDraft from '@/components/ExcusalDraft.vue'
+import PageError, { pageErrorTarget } from '@/components/PageError.vue'
+import TimetableClassQuestion from '@/components/TimetableClassQuestion.vue'
+import { confirmAction } from '@/confirm'
 import { administrationNavItems, mainNavItems } from '@/layouts/navigation'
 import { useAuthStore } from '@/stores/auth'
-import ExcusalDraft from './ExcusalDraft.vue'
-import AssistantFirelight from './AssistantFirelight.vue'
-import { confirmAction } from '@/confirm'
 
 type TranscriptItem = ChatMessage & {
   link?: { label: string; to: RouteLocationRaw }
   local?: boolean
+  // Der Link führt zum Stundenplan-Entwurf und gilt nur, solange es ihn gibt
+  draftLink?: boolean
 }
 
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const open = ref(false)
-// Komponentenverweis, von dem nur das DOM-Element gebraucht wird
-const imageInput = ref<{ $el: HTMLInputElement }>()
+const imageInput = ref<HTMLInputElement>()
 const readingImage = ref(false)
 // Gelesener Stundenplan, zu dem die Klasse noch zu klären ist
 const classQuestion = ref<TimetableDraft>()
@@ -155,8 +157,7 @@ async function show() {
   lockPageScroll()
   if (demoEnabled.value === undefined) void loadAvailability()
   await nextTick()
-  if (panel.value?.showModal) panel.value.showModal()
-  else panel.value?.setAttribute('open', '')
+  panel.value?.showModal()
   // Direkt lostippen können; ohne Eingabefeld erhält die Überschrift den Fokus
   const field = composer()
   if (field) field.focus({ preventScroll: true })
@@ -164,8 +165,7 @@ async function show() {
 }
 
 async function close(restoreFocus = true) {
-  if (panel.value?.close) panel.value.close()
-  else panel.value?.removeAttribute('open')
+  panel.value?.close()
   open.value = false
   restorePageScroll?.()
   await nextTick()
@@ -252,7 +252,7 @@ async function ask(question: string) {
   input.value = ''
   void scrollToLatest()
   try {
-    const page = typeof route?.name === 'string' ? route.name : undefined
+    const page = typeof route.name === 'string' ? route.name : undefined
     const reply = await sendChat(
       [...previous, userMessage],
       page,
@@ -287,10 +287,10 @@ async function ask(question: string) {
     input.value = content
     // Nach „Abbrechen“ bleibt nur der Eingabetext stehen, ohne Fehlermeldung
     if (!request.signal.aborted)
-      error.value =
-        failure instanceof Error
-          ? failure.message
-          : 'Die Frage konnte nicht gesendet werden.'
+      error.value = errorText(
+        failure,
+        'Die Frage konnte nicht gesendet werden. Prüfe die Verbindung.'
+      )
   } finally {
     answering.value = false
     pendingAnswer = undefined
@@ -334,21 +334,21 @@ async function readTimetable(event: Event) {
   })
   void scrollToLatest()
   try {
-    const draft = await readTimetableImage(file, request.signal)
-    const count = draft.slots.length
+    const plan = await readTimetableImage(file, request.signal)
+    const count = plan.slots.length
     messages.value.push({
       role: 'assistant',
       content: `Ich habe ${count} ${count === 1 ? 'Unterrichtszeit' : 'Unterrichtszeiten'} erkannt. Bevor ich den Entwurf öffne, noch kurz zur Klasse:`,
       local: true
     })
-    classQuestion.value = draft
+    classQuestion.value = plan
   } catch (failure) {
     messages.value.pop()
     if (!request.signal.aborted)
-      error.value =
-        failure instanceof Error
-          ? failure.message
-          : 'Der Stundenplan konnte nicht gelesen werden.'
+      error.value = errorText(
+        failure,
+        'Das Bild konnte nicht hochgeladen werden. Prüfe die Verbindung.'
+      )
   } finally {
     answering.value = false
     readingImage.value = false
@@ -360,21 +360,21 @@ async function readTimetable(event: Event) {
 // Übernimmt die Antworten zur Klasse und öffnet den Entwurf. Gespeichert wird
 // erst, wenn der Entwurf dort ausdrücklich bestätigt wird
 async function openTimetableDraft(target: ClassTarget) {
-  const draft = classQuestion.value
-  if (!draft) return
+  const plan = classQuestion.value
+  if (!plan) return
   classQuestion.value = undefined
   const classCode =
     target.mode === 'existing'
-      ? draft.classes.find((entry) => entry.id === target.classId)?.classCode
+      ? plan.classes.find((entry) => entry.id === target.classId)?.classCode
       : target.mode === 'new'
         ? target.classCode
         : undefined
   // Wurde die erkannte Klasse korrigiert, soll auch der Planname sie nennen
   const name =
-    classCode && draft.classCode
-      ? draft.name.replace(draft.classCode, classCode)
-      : draft.name
-  timetableDraft.value = { ...draft, name, target }
+    classCode && plan.classCode
+      ? plan.name.replace(plan.classCode, classCode)
+      : plan.name
+  timetableDraft.value = { ...plan, name, target }
   messages.value.push({
     role: 'assistant',
     content:
@@ -388,6 +388,7 @@ async function openTimetableDraft(target: ClassTarget) {
       label: 'Stundenplan-Entwurf öffnen',
       to: { name: 'stundenplan-entwurf' }
     },
+    draftLink: true,
     local: true
   })
   await close(false)
@@ -417,13 +418,11 @@ function sendOnEnter(event: KeyboardEvent) {
   void ask(input.value)
 }
 
-function onConfirmed(impact: ExcusalImpact) {
+function onConfirmed(impact: ExcusalImpact, studentName: string) {
   draft.value = undefined
   const pending = impact.days.filter(({ pending }) => pending).length
   const booked = impact.days.length - pending
-  const sentence = booked
-    ? 'Entschuldigung gebucht.'
-    : 'Entschuldigung vorgemerkt.'
+  const sentence = `Entschuldigung für ${studentName} ${booked ? 'gebucht' : 'vorgemerkt'}.`
   const pendingText =
     pending && booked ? ` Weitere Schultage vorgemerkt: ${pending}.` : ''
   messages.value.push({
@@ -563,7 +562,7 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
               }}</span>
               <p>{{ message.content }}</p>
               <RouterLink
-                v-if="message.link"
+                v-if="message.link && (!message.draftLink || timetableDraft)"
                 class="assistant__link"
                 :to="message.link.to"
                 @click="close(false)"
@@ -599,7 +598,7 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
           <AssistantCommandDraft
             v-else-if="command"
             :hint="command"
-            :context-class="route?.query.klasse"
+            :context-class="route.query.klasse"
             @saved="onCommandSaved"
             @cancel="command = undefined"
           />
@@ -617,7 +616,7 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
           class="assistant__tools"
         >
           <label>
-            <span class="assistant__sr-only">Auftrag auswählen</span>
+            <span class="visually-hidden">Auftrag auswählen</span>
             <select :disabled="answering" @change="chooseCommand">
               <option value="" disabled selected>Auftrag auswählen</option>
               <option
@@ -647,13 +646,13 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
               outlined
               title="Foto oder Screenshot eines Stundenplans hochladen. Klassenlotse erstellt daraus einen Entwurf, den du prüfst und bestätigst."
               :disabled="answering"
-              @click="imageInput?.$el.click()"
+              @click="imageInput?.click()"
             />
-            <InputText
+            <input
               ref="imageInput"
-              class="assistant__sr-only"
+              class="visually-hidden"
               type="file"
-              accept="image/png,image/jpeg,image/webp"
+              :accept="IMAGE_TYPES.join(',')"
               aria-label="Bild eines Stundenplans hochladen"
               tabindex="-1"
               @change="readTimetable"
@@ -890,8 +889,11 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
 
 .assistant__welcome p,
 .assistant__message p {
-  color: var(--accent-ink);
   font-size: 0.83rem;
+}
+
+.assistant__welcome p {
+  color: var(--muted);
 }
 
 /* Feste Zeile über dem Eingabefeld: beide Einstiege bleiben immer sichtbar */
@@ -920,22 +922,10 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
   min-height: 40px;
 }
 
-.assistant__sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  clip-path: inset(50%);
-  overflow: hidden;
-}
-
 .assistant__errors:not(:empty) {
   display: grid;
   gap: 8px;
   padding: 0 14px 8px;
-}
-
-.assistant__welcome p {
-  color: var(--muted);
 }
 
 .assistant__suggestion {
@@ -972,6 +962,7 @@ function onCommandSaved(result: CommandResult, changed: boolean) {
 }
 
 .assistant__message p {
+  color: var(--accent-ink);
   white-space: pre-wrap;
 }
 

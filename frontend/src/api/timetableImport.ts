@@ -1,13 +1,15 @@
 import { ref, watch } from 'vue'
 
+import { todayInBerlin } from '@/dateTime'
 import {
   API_ERRORS,
-  apiErrorMessage,
+  expectOk,
   postForm,
   postJson,
+  problemText,
   readProblem
 } from './client'
-import type { Weekday } from './planning'
+import type { SlotInput, Weekday } from './planning'
 
 export interface DraftSlot {
   weekday: Weekday
@@ -62,7 +64,7 @@ export interface TimetableDraft {
   target?: ClassTarget
 }
 
-export const MAX_IMAGE_BYTES = 8 * 1024 * 1024
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp']
 
 const storageKey = 'stundenplan-entwurf'
@@ -91,11 +93,11 @@ function persist(draft?: TimetableDraft) {
       )
     else sessionStorage.removeItem(storageKey)
   } catch {
-    // Ohne Sitzungsspeicher bleibt der Entwurf bis zum Neuladen erhalten.
+    // Ohne Sitzungsspeicher bleibt der Entwurf bis zum Neuladen erhalten
   }
 }
 
-// Ein Entwurf darf erst nach der serverseitigen Sitzungsprüfung angezeigt werden.
+// Ein Entwurf darf erst nach der serverseitigen Sitzungsprüfung angezeigt werden
 export function setTimetableDraftSession(session?: string) {
   if (session && session === draftSession) return
   draftSession = session
@@ -113,6 +115,22 @@ export function imageProblem(file: File): string {
   return ''
 }
 
+// Prüft den Gültigkeitszeitraum des neuen Plans. Eine bestehende Klasse erhält
+// ihn frühestens ab morgen; eine neue Klasse hat keine Vergangenheit, ihr Plan
+// darf sofort gelten. Leer bedeutet: Der Zeitraum passt
+export function validityProblem(
+  validFrom: string,
+  validUntil: string,
+  existingClass: boolean
+): string {
+  if (!validFrom) return 'Wähle, ab wann der Plan gilt.'
+  if (existingClass && validFrom <= todayInBerlin())
+    return 'Der Plan kann frühestens ab morgen gelten – vergangene Tage bleiben unverändert.'
+  if (validUntil && validUntil < validFrom)
+    return 'Das Ende darf nicht vor dem Beginn liegen.'
+  return ''
+}
+
 // Lässt den Stundenplan vom Bild ablesen. Gespeichert wird dabei nichts
 export async function readTimetableImage(
   file: File,
@@ -120,39 +138,15 @@ export async function readTimetableImage(
 ): Promise<TimetableDraft> {
   const form = new FormData()
   form.append('image', file)
-  let response: Response
-  try {
-    response = await postForm('/api/assistant/timetable-drafts', form, signal)
-  } catch (failure) {
-    if (signal?.aborted) throw failure
-    throw new Error('Das Bild konnte nicht hochgeladen werden.')
-  }
-  if (!response.ok) {
-    const { code } = await readProblem(response)
-    throw new Error(
-      apiErrorMessage(
-        code ?? (response.status === 413 ? 'TIMETABLE_IMAGE_TOO_LARGE' : ''),
-        'Der Stundenplan konnte nicht gelesen werden. Versuch es erneut.'
-      )
-    )
-  }
-  const draft = (await response.json()) as TimetableDraft
-  return {
-    ...draft,
-    classCode: draft.classCode ?? null,
-    classId: draft.classId ?? null,
-    classes: draft.classes ?? [],
-    blockPlans: draft.blockPlans ?? []
-  }
-}
-
-export interface ImportSlot {
-  weekday: Weekday
-  startsAt: string
-  endsAt: string
-  roomId: number
-  subject: string | null
-  teacherId: number | null
+  const response = await postForm(
+    '/api/assistant/timetable-drafts',
+    form,
+    signal
+  )
+  // Eine zu große Datei kann schon vor dem Backend ohne Fehlercode scheitern
+  if (response.status === 413)
+    throw new Error(API_ERRORS.TIMETABLE_IMAGE_TOO_LARGE)
+  return (await expectOk(response)).json()
 }
 
 export class TimetableImportError extends Error {
@@ -176,27 +170,26 @@ const importErrors: Record<string, string> = {
   ROOM_ALREADY_ASSIGNED:
     'Ein Raum des neuen Plans ist in einem Unterrichtsblock der Klasse bereits durch eine andere Klasse belegt.',
   TIMETABLE_REUSE_NOT_ALLOWED:
-    'Der Stundenplan kollidiert mit der Planung einer anderen Klasse.',
-  TIMETABLE_DRAFT_SESSION_CHANGED:
-    'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.'
+    'Der Stundenplan kollidiert mit der Planung einer anderen Klasse.'
 }
 
-// Legt den geprüften Entwurf als neuen Stundenplan an – ganz oder gar nicht
+// Klasse des Imports: bestehende Klasse, neu anzulegende Klasse oder keine
 export type ImportClass =
   | { id: number; validFrom: string; validUntil: string | null }
   | {
       classCode: string
       classTeacherId: number
       blockPlanId: number
-      validFrom: string | null
+      validFrom: string
       validUntil: string | null
     }
   | null
 
+// Legt den geprüften Entwurf als neuen Stundenplan an – ganz oder gar nicht
 export async function importTimetable(
   name: string,
-  slots: ImportSlot[],
-  schoolClass: ImportClass = null
+  slots: SlotInput[],
+  schoolClass: ImportClass
 ): Promise<number> {
   const session = draftSession
   if (!session)
@@ -218,13 +211,7 @@ export async function importTimetable(
     )
       setTimetableDraftSession()
     throw new TimetableImportError(
-      apiErrorMessage(
-        problem.code,
-        response.status === 403
-          ? 'Dafür fehlt dir die Berechtigung.'
-          : 'Der Stundenplan konnte nicht angelegt werden. Versuch es erneut.',
-        importErrors
-      ),
+      problemText(problem.code, response.status, importErrors),
       problem.slotIndex ?? null
     )
   }

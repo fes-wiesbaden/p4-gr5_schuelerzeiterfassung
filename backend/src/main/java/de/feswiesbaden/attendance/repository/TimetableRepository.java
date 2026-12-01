@@ -1,37 +1,36 @@
 package de.feswiesbaden.attendance.repository;
 
-import de.feswiesbaden.attendance.entities.Timetable;
 import de.feswiesbaden.attendance.enums.Weekday;
-import jakarta.persistence.EntityManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 /** Speichert Stundenpläne und ihre Unterrichtszeiten (Slots) */
 @Repository
 public class TimetableRepository {
-  private final EntityManager entityManager;
-
   private final JdbcTemplate jdbc;
 
-  public TimetableRepository(EntityManager entityManager, JdbcTemplate jdbc) {
-    this.entityManager = entityManager;
+  public TimetableRepository(JdbcTemplate jdbc) {
     this.jdbc = jdbc;
   }
 
   /** Legt einen neuen, zunächst leeren Stundenplan an und liefert dessen ID */
   public Long insertTimetable(String name) {
-    Timetable timetable = new Timetable();
-    timetable.setName(name);
-    entityManager.persist(timetable);
-    return timetable.getId();
+    return new SimpleJdbcInsert(jdbc)
+        .withTableName("timetable")
+        .usingColumns("name")
+        .usingGeneratedKeyColumns("id")
+        .executeAndReturnKey(Map.of("name", name))
+        .longValue();
   }
 
   /** Prüft, ob der Raum existiert */
@@ -203,8 +202,8 @@ public class TimetableRepository {
   }
 
   /**
-   * Fügt den Slot zum Stundenplan hinzu und liefert seine erzeugte ID. Nutzt reines JDBC statt der
-   * JPA-Entität, da Hibernate LocalTime-Werte sonst in die JVM-Zeitzone statt zonenlos schreibt
+   * Fügt den Slot zum Stundenplan hinzu und liefert seine erzeugte ID. Die Uhrzeiten werden als
+   * LocalTime gebunden, damit sie zonenlos in der Datenbank landen
    */
   public Long insertSlot(
       Long timetableId,

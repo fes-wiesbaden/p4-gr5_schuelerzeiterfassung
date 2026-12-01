@@ -14,6 +14,8 @@ class ScanSenderTest {
 
   private static final String ALREADY_RECEIVED = "{\"code\":\"SCAN_ALREADY_RECEIVED\"}";
 
+  private static final String NOT_VERIFIED = "{\"code\":\"TERMINAL_NOT_VERIFIED\"}";
+
   /** Prüft die Ablehnung von Zieladressen ohne HTTPS-Schema oder Host */
   @ParameterizedTest
   @ValueSource(
@@ -35,29 +37,43 @@ class ScanSenderTest {
         NullPointerException.class, () -> new ScanSender("https://127.0.0.1/api/scans", null));
   }
 
+  /** Prüft, dass nur HTTP 204 eine Buchung bestätigt */
   @Test
   void nurDieErwarteteErfolgsantwortBestaetigtDieBuchung() {
-    assertEquals(SendResult.accepted(), ScanSender.interpret(204, ""));
-    assertEquals(SendResult.retry(), ScanSender.interpret(200, ""));
+    assertEquals(SendResult.ACCEPTED, ScanSender.interpret(204, ""));
+    assertEquals(SendResult.RETRY, ScanSender.interpret(200, ""));
   }
 
+  /** Prüft, dass eine Ablehnung mit SCAN_REJECTED die Zustellung beendet */
   @ParameterizedTest
   @ValueSource(ints = {400, 403})
   void backendAblehnungIstEndgueltig(int status) {
-    assertEquals(SendResult.rejected("SCAN_REJECTED"), ScanSender.interpret(status, REJECTED));
+    assertEquals(SendResult.REJECTED, ScanSender.interpret(status, REJECTED));
   }
 
+  /**
+   * Prüft, dass ein nicht eingetragenes Terminal oder ein fehlender Proxy-Schlüssel den Scan nicht
+   * verwirft: Er wird erneut gesendet, sobald der Server richtig eingerichtet ist
+   */
+  @Test
+  void nichtBestaetigtesTerminalSendetErneut() {
+    assertEquals(SendResult.RETRY, ScanSender.interpret(403, NOT_VERIFIED));
+  }
+
+  /** Prüft, dass HTTP 409 nur mit SCAN_ALREADY_RECEIVED als bereits verarbeitet gilt */
   @Test
   void schonVerarbeiteterScanHatEinEigenesErgebnis() {
-    assertEquals(SendResult.alreadyReceived(), ScanSender.interpret(409, ALREADY_RECEIVED));
-    assertEquals(SendResult.retry(), ScanSender.interpret(409, REJECTED));
+    assertEquals(SendResult.ALREADY_RECEIVED, ScanSender.interpret(409, ALREADY_RECEIVED));
+    assertEquals(SendResult.RETRY, ScanSender.interpret(409, REJECTED));
   }
 
+  /** Prüft, dass technische Serverfehler trotz Fehlercode wiederholt werden */
   @Test
   void technischeServerfehlerBleibenRetrybar() {
-    assertEquals(SendResult.retry(), ScanSender.interpret(500, REJECTED));
+    assertEquals(SendResult.RETRY, ScanSender.interpret(500, REJECTED));
   }
 
+  /** Prüft, dass HTTP 400 ohne genau den erwarteten Backend-Code wiederholt wird */
   @ParameterizedTest
   @ValueSource(
       strings = {
@@ -68,6 +84,6 @@ class ScanSenderTest {
         REJECTED + "{}"
       })
   void vierhundertOhneGueltigenBackendCodeBleibtRetrybar(String antwort) {
-    assertEquals(SendResult.retry(), ScanSender.interpret(400, antwort));
+    assertEquals(SendResult.RETRY, ScanSender.interpret(400, antwort));
   }
 }

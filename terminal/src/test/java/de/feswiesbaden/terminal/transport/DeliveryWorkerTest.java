@@ -29,7 +29,7 @@ class DeliveryWorkerTest {
    * Prüft den erneuten Versand des ältesten gespeicherten Scans vor einem neu hinzugefügten Scan
    */
   @Test
-  void retriesTheOldestPersistedScanBeforeSendingANewOne(@TempDir Path directory) throws Exception {
+  void stelltDenAeltestenScanVorEinemNeuenZu(@TempDir Path directory) throws Exception {
     var tls = tls(directory);
     var requests = new CopyOnWriteArrayList<String>();
     var connected = new AtomicBoolean(false);

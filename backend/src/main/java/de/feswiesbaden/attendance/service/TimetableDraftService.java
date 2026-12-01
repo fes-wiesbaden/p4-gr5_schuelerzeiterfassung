@@ -93,11 +93,11 @@ public class TimetableDraftService {
       PlanningOverviewRepository overview,
       ObjectMapper mapper,
       SchoolClassRepository classes) {
-    this.classes = classes;
     this.authorization = authorization;
     this.runner = runner;
     this.overview = overview;
     this.mapper = mapper;
+    this.classes = classes;
   }
 
   /**
@@ -170,10 +170,12 @@ public class TimetableDraftService {
     var teachers = overview.findTeacherNames();
     Set<String> notes = new LinkedHashSet<>();
     if (raw != null && raw.notes() != null) {
-      raw.notes().stream()
-          .map(note -> text(note, 200))
-          .filter(note -> note != null)
-          .forEach(notes::add);
+      for (var note : raw.notes()) {
+        var cleaned = text(note, 200);
+        if (cleaned != null) {
+          notes.add(cleaned);
+        }
+      }
     }
     var slots = new ArrayList<DraftSlot>();
     int discarded = 0;
@@ -229,18 +231,16 @@ public class TimetableDraftService {
     var name = text(raw.name(), 150);
     var classCode = text(raw.className(), 30);
     var periods = overview.findClassPeriods();
-    var classOptions =
-        classes.findAccessible(null, true).stream()
-            .map(
-                schoolClass ->
-                    new ClassOption(
-                        schoolClass.id(),
-                        schoolClass.classCode(),
-                        periods.stream()
-                            .filter(period -> period.classId().equals(schoolClass.id()))
-                            .map(period -> new BlockOption(period.startsOn(), period.endsOn()))
-                            .toList()))
-            .toList();
+    var classOptions = new ArrayList<ClassOption>();
+    for (var schoolClass : classes.findAccessible(null, true)) {
+      var blocks = new ArrayList<BlockOption>();
+      for (var period : periods) {
+        if (period.classId().equals(schoolClass.id())) {
+          blocks.add(new BlockOption(period.startsOn(), period.endsOn()));
+        }
+      }
+      classOptions.add(new ClassOption(schoolClass.id(), schoolClass.classCode(), blocks));
+    }
     return new Draft(
         name == null ? DEFAULT_NAME : name,
         slots,

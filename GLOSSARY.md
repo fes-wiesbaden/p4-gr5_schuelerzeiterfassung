@@ -28,6 +28,9 @@ Eine Entschuldigung für die unentschuldigten Unterrichtsminuten einer Person zw
 **Entschuldigungsvorschlag**:
 Eine zur Bestätigung vorgelegte Entschuldigung mit der ausgewählten Person, ihrem Umfang und den betroffenen Fehlminuten je Tag. Der Umfang ist eine **befristete Entschuldigung**, ein ganzer Schultag oder mit Attest mehrere Schultage; künftige ganze Tage werden als **Vormerkung** eingetragen.
 
+**Entschuldigungsfrist**:
+Die drei Kalendertage nach einem Fehltag, in denen eine Entschuldigung als fristgerecht gilt. Danach ist die Lehrkraft nicht mehr verpflichtet, sie anzunehmen; die Weboberfläche weist darauf hin und bucht erst nach ausdrücklicher Bestätigung.
+
 **Fehlzeitenkonto**:
 Die je Person aufsummierten entschuldigten und unentschuldigten Fehlminuten eines Blockplans. Aus ihm ergeben sich die Zeugniswerte.
 
@@ -35,7 +38,16 @@ Die je Person aufsummierten entschuldigten und unentschuldigten Fehlminuten eine
 Ein für einen künftigen Zeitraum eingetragener Status, etwa eine angekündigte Entschuldigung.
 
 **Kartenkennung**:
-Die Nummer der RFID-Karte einer Person.
+Die Nummer der RFID-Karte einer Person, technisch ihre RFID-UID.
+
+**Terminal**:
+Das Kartenlesegerät eines Raums, an dem Schülerinnen und Schüler ihre Karte auflegen. Jedes Terminal gehört genau einem Raum.
+
+**Kartenscan**:
+Das Auflegen einer Karte an einem **Terminal** zu einem bestimmten Zeitpunkt. Ein gültiger Kartenscan zählt für die laufende oder, beim **frühen Einstechen**, für die nächste Unterrichtszeit im Raum des Terminals.
+
+**Rohscan**:
+Die unveränderte Aufzeichnung eines eingegangenen **Kartenscans** mit **Kartenkennung** und Zeitpunkt, getrennt von der Anwesenheit. Sie wird nach 14 Tagen gelöscht.
 
 **Händische Fehlminuten**:
 Von einer Lehrkraft zusätzlich eingetragene unentschuldigte Fehlminuten eines Unterrichtstags mit einem Pflichtvermerk von höchstens 200 Zeichen. Sie sind auf die geplanten Unterrichtsminuten des Tages abzüglich der bereits berechneten Fehlminuten begrenzt und lassen sich wieder entfernen, auch an einem vollständig ausgefallenen Tag.

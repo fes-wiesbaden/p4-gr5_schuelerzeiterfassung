@@ -3,6 +3,8 @@ import { fileURLToPath, URL } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import vue from '@vitejs/plugin-vue'
 
+// Eigene Datei statt vite.config.ts: Deren Entwicklungsserver liest die lokalen
+// TLS-Zertifikate, die Tests und CI nicht haben
 export default defineConfig({
   plugins: [vue()],
   resolve: {

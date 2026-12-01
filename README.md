@@ -42,6 +42,11 @@ Vor dem Start `.env` prüfen:
 | `TLS_HOST` | Host/IP in den Zertifikaten; Standard `127.0.0.1` |
 | `HOST_UID`, `HOST_GID` | Unter Linux Werte aus `id -u` und `id -g`; unter Docker Desktop für Windows Standard `1000` |
 | `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` | Zugangsdaten für die lokale Datenbank |
+| `MYSQL_ROOT_PASSWORD` | Root-Passwort des MySQL-Containers, auch für dessen Healthcheck |
+
+Das Backend liest `.env` nicht. Seine Standardwerte entsprechen
+`.env.example`; geänderte Zugangsdaten beim Backendstart über `DB_NAME`,
+`DB_USER` und `DB_PASSWORD` übergeben.
 
 ### Infrastruktur
 
@@ -98,7 +103,8 @@ Datenfluss und Grenzen beschreibt [docs/klassenlotse.md](docs/klassenlotse.md).
 
 Für IntelliJ IDEA die Root-`pom.xml` importieren; sie enthält `backend` und
 `terminal`. Java 21 als Project SDK verwenden und `AttendanceApplication`
-starten oder debuggen.
+mit dem Arbeitsverzeichnis `backend/` starten oder debuggen. Das Terminal
+startet entsprechend über `Launcher` aus `terminal/`.
 
 ## Komponenten und Dokumentation
 
@@ -106,7 +112,8 @@ starten oder debuggen.
 | --- | --- | --- |
 | `backend/` | Datenmodell, Dienste und Login | [Login und Sitzungen](backend/src/main/java/de/feswiesbaden/attendance/login/login.md) |
 | `frontend/` | Vue 3 / TypeScript für Lehrkraft- und Verwaltungsansichten | [Lokaler Start](#backend-und-frontend) |
-| `docs/` | Chat-Assistent Klassenlotse: Funktionen, Daten und Rechte, Grenzen | [Klassenlotse](docs/klassenlotse.md) |
+| `docs/` | Chat-Assistent Klassenlotse, Architekturentscheidungen, PR-Bildschirmfotos | [Klassenlotse](docs/klassenlotse.md) |
+| `diagramme/` | ERM, UML-Diagramme und Beschreibung des Datenbankschemas | [Datenbankschema](diagramme/ERM/database-schema.md) |
 | `terminal/` | JavaFX, USB-Scans und persistente Zustellwarteschlange | [Terminal-Anleitung](terminal/README.md) |
 | `terminal/firmware/` | ESP32-RFID-Leser mit USB-Serial | [ESP32-Einrichtung](terminal/README.md#mit-echtem-esp32) |
 | `infra/` | TLS-Erzeugung und nginx | [TLS und Terminal](#tls-und-terminal) |
@@ -136,39 +143,18 @@ Logs oder Screenshots aufnehmen. Trust-all und deaktivierte Hostnamenprüfung
 sind verboten. Die [Terminal-README](terminal/README.md) beschreibt USB,
 Firmware und Konfiguration.
 
+nginx reicht Prüfergebnis und Zertifikatsnamen als Header an das Backend
+weiter. Damit niemand diese Header direkt an Port `8080` schicken kann, legt
+`tls-init` zusätzlich einen zufälligen Proxy-Schlüssel in
+`.local/tls/terminal-proxy.properties` an. nginx sendet ihn mit, und das
+Backend liest ihn beim Start aus `../.local/tls/`, also relativ zu `backend/`.
+Fehlt er dort, antwortet das Backend mit 403 `TERMINAL_NOT_VERIFIED`; das
+Terminal behält die Scans, bis der Schlüssel vorhanden ist.
+
 ## Prüfungen
 
-Die Backend-Integrationstests verwenden eine eigene MySQL-Datenbank über
-Testcontainers und benötigen laufendes Docker.
-Der Terminal-Identitätstest verwendet zusätzlich einen eigenen nginx-Container,
-`sh`, OpenSSL 3 und `keytool` aus dem JDK. Seine Zertifikate sind nur Testdaten.
-
-```sh
-mvn -pl backend spotless:check verify
-mvn -pl terminal spotless:check test
-npm --prefix frontend run lint
-npm --prefix frontend run format:check
-npm --prefix frontend test
-npm --prefix frontend run typecheck
-npm --prefix frontend run build
-```
-
-Die Zertifikatserzeugung benötigt kein laufendes Backend oder Frontend:
-
-```sh
-docker compose build tls-init
-docker compose run --rm --no-deps --entrypoint /usr/local/bin/test-generate-certificates tls-init
-```
-
-Für die TLS-Verbindungsprüfung müssen Infrastruktur, lokales Backend und
-Frontend laufen:
-
-```sh
-sh scripts/verify-local-tls.sh
-```
-
-Die CI führt außerdem Checkstyle aus. Git- und PR-Regeln stehen in
-[CONTRIBUTING.md](CONTRIBUTING.md); die [GitHub-Issues](https://github.com/fes-wiesbaden/p4-gr5_schuelerzeiterfassung/issues)
+Prüfbefehle, CI und Git-Regeln stehen in [CONTRIBUTING.md](CONTRIBUTING.md);
+die [GitHub-Issues](https://github.com/fes-wiesbaden/p4-gr5_schuelerzeiterfassung/issues)
 enthalten die Projektanforderungen.
 
 ## Beenden

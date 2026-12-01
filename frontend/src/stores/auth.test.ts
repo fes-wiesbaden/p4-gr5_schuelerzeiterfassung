@@ -83,6 +83,25 @@ it.each([signedIn, newSession])(
   }
 )
 
+it('unterscheidet ein abgelaufenes CSRF-Token von falschen Zugangsdaten', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(
+        Response.json({ code: 'LOGIN_FAILED' }, { status: 401 })
+      )
+  )
+  const auth = useAuthStore()
+
+  expect(await auth.login('dummy', 'dummy')).toBe(false)
+  expect(auth.errorMessage).toContain('Sicherheitsprüfung')
+  expect(await auth.login('dummy', 'dummy')).toBe(false)
+  expect(auth.errorMessage).toContain('Benutzername oder Passwort')
+})
+
 it('verwirft bei erfolgreicher Neuanmeldung den alten Entwurf und signalisiert den Tab-Wechsel', async () => {
   vi.stubGlobal(
     'fetch',

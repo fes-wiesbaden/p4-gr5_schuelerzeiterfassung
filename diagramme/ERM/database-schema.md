@@ -1,10 +1,11 @@
 # Database Schema
 
 Dieses Dokument beschreibt das MySQL-8-Schema und die ergänzenden Fachregeln
-des Tagesanwesenheitsmodells. Flyway V1–V5 setzt das Schema einschließlich
-der Intervall-CHECKs um (#18, #20). Die beschriebenen Backend-Fachregeln sind
-Zielvorgaben; insbesondere die Planungsprüfungen aus #40 sind noch offen.
-Tabellen- und Spaltennamen sind Englisch, fachliche Statuswerte Deutsch.
+des Tagesanwesenheitsmodells. Die Flyway-Migrationen V1–V12 unter
+`backend/src/main/resources/db/migration` setzen das Schema um; maßgeblich
+ist im Zweifel die Migration. Tabellen- und Spaltennamen sind Englisch,
+fachliche Statuswerte Deutsch.
+
 ## Grundregeln
 
 - Eine `attendance` gilt für einen Schüler und Kalendertag. Die
@@ -25,13 +26,15 @@ Tabellen- und Spaltennamen sind Englisch, fachliche Statuswerte Deutsch.
   `student.excused_minutes_account` sind nichtnegative aktuelle Kontostände.
   Jede Änderung erhält in derselben Transaktion ein Audit mit signierten
   Deltas.
-- Eine Zeugnisstunde entspricht `45` Minuten. Das Schema speichert keine
-  zusätzliche Zeugnis- oder Stundensumme.
-- Veränderbare Tabellen besitzen `created_at` und `changed_at`, 
-  außer `teacher_class`, `class_block_assignment` und `deletion_date`. Die
-  unveränderlichen Tabellen `raw_scan` und `attendance_audit` besitzen nur
-  `created_at`. Diese technischen Felder fehlen im Chen-ERM zugunsten der
-  Lesbarkeit.
+- Ganz versäumte Schultage zählen getrennt: `student` führt dafür Tageskonten
+  und die Minuten dieser Tage. Eine Zeugnisstunde entspricht `45` Minuten der
+  übrigen, teilweisen Fehlzeit; das Schema speichert keine Stundensumme.
+- Veränderbare Tabellen besitzen `created_at` und `changed_at`,
+  außer `teacher_class`, `class_block_assignment`, `deletion_date` und
+  `timetable_period`. Die nur angelegten oder gelöschten Tabellen `raw_scan`,
+  `attendance_audit`, `planned_attendance_status` und `lesson_cancellation`
+  besitzen nur `created_at`. Diese technischen Felder fehlen im Chen-ERM
+  zugunsten der Lesbarkeit.
 
 ## Tables
 
@@ -96,8 +99,16 @@ Attendance ergibt sich über `student.school_class_id`.
 | `rfid_uid` | `VARCHAR(64)` | nullable, unique, plaintext | `TEST-UID-001` |
 | `unexcused_minutes_account` | `INT` | not null, default `0`; backend checks `>= 0` | `0` |
 | `excused_minutes_account` | `INT` | not null, default `0`; backend checks `>= 0` | `0` |
+| `unexcused_days_account` | `INT` | not null, default `0`; ganz unentschuldigt versäumte Schultage (V7) | `1` |
+| `excused_days_account` | `INT` | not null, default `0`; ganz entschuldigt versäumte Schultage (V7) | `0` |
+| `full_unexcused_minutes_account` | `INT` | not null, default `0`; Anteil von `unexcused_minutes_account` aus ganzen Fehltagen (V7) | `360` |
+| `full_excused_minutes_account` | `INT` | not null, default `0`; Anteil von `excused_minutes_account` aus ganzen Fehltagen (V7) | `0` |
 | `created_at` | `DATETIME` | not null, UTC | `2026-09-01 06:05:00` |
 | `changed_at` | `DATETIME` | not null, UTC | `2026-09-07 08:45:00` |
+
+Die teilweise Fehlzeit eines Kontos ist die Differenz aus Minutenkonto und
+Anteil der ganzen Fehltage; das Backend rundet sie für das Zeugnis auf volle
+45-Minuten-Stunden ab.
 
 Eine neue RFID-UID überschreibt die alte. Es gibt keine `card`-Tabelle und
 keine UID-Historie, weil beides fachlich nicht benötigt wird.
@@ -172,6 +183,8 @@ begonnen hat.
 | `valid_from` | `DATE` | first valid date, null for legacy slots (V6) | `2026-09-21` |
 | `valid_until` | `DATE` | exclusive end, null if open; when both dates are set, `valid_from < valid_until` (V6) | `2026-10-05` |
 | `series_id` | `BIGINT` | ID of the first slot version, null on the first version (V6) | `12` |
+| `subject` | `VARCHAR(80)` | nullable, Fach (V9) | `Anwendungsentwicklung` |
+| `teacher_id` | `BIGINT` | nullable, foreign key to `staff.id`, `ON DELETE SET NULL` (V9) | `1` |
 | `created_at` | `DATETIME` | not null, UTC | `2026-09-01 06:00:00` |
 | `changed_at` | `DATETIME` | not null, UTC | `2026-09-01 06:00:00` |
 
@@ -179,6 +192,39 @@ Slots desselben Stundenplans dürfen sich am selben Termin zeitlich nicht
 überschneiden. Das Backend prüft Raumüberschneidungen an Terminen, die in
 den gleichzeitig aktiven Blöcken ihrer Klassen liegen. Slots ohne Dauer
 belegen keine Unterrichtszeit.
+
+### `timetable_period`
+
+Zeitraster eines Stundenplans mit nummerierten Stunden. Die Planung zeigt
+damit auch freie Stunden und Pausen; Anwesenheit und Abrechnung lesen nur
+die Slots (V8).
+
+| Column | MySQL type | Rules | Example |
+| --- | --- | --- | --- |
+| `timetable_id` | `BIGINT` | primary key part, foreign key to `timetable.id`, `ON DELETE CASCADE` | `1` |
+| `period_number` | `SMALLINT UNSIGNED` | primary key part | `1` |
+| `starts_at` | `TIME` | not null | `07:30:00` |
+| `ends_at` | `TIME` | not null; DB CHECK `starts_at < ends_at` | `08:15:00` |
+
+### `lesson_cancellation`
+
+Ein **Unterrichtsausfall**: eine für ein Datum als ausgefallen markierte
+Unterrichtszeit einer Klasse (V10). Sie zählt nicht als geplanter Unterricht
+und greift über die Zeitüberschneidung mit den Slots des Tages.
+
+| Column | MySQL type | Rules | Example |
+| --- | --- | --- | --- |
+| `id` | `BIGINT` | primary key, auto increment | `3` |
+| `class_id` | `BIGINT` | not null, foreign key to `school_class.id`, `ON DELETE CASCADE` | `13` |
+| `lesson_date` | `DATE` | not null | `2026-10-12` |
+| `start_time` | `TIME` | not null | `09:15:00` |
+| `end_time` | `TIME` | not null; DB CHECK `start_time < end_time` | `10:45:00` |
+| `created_by` | `BIGINT` | nullable, foreign key to `staff.id`, `ON DELETE SET NULL` | `1` |
+| `created_at` | `DATETIME` | not null, UTC | `2026-10-12 06:00:00` |
+
+`UNIQUE(class_id, lesson_date, start_time)` verhindert doppelte Einträge.
+Das Zurücknehmen löscht die Zeile; die Neuberechnung der Fehlzeiten steht als
+`LESSON_CANCELLATION` in `attendance_audit`.
 
 ### `block_plan`
 
@@ -253,6 +299,9 @@ gilt implizit `ABWESEND`.
 | `student_id` | `BIGINT` | not null, foreign key to `student.id` | `101` |
 | `attendance_date` | `DATE` | not null, local date in `Europe/Berlin` | `2026-10-12` |
 | `status` | `ENUM('ANWESEND', 'ABWESEND', 'BETRIEB', 'BETRIEBLICH_ENTSCHULDIGT', 'ENTSCHULDIGT', 'MIT_ATTEST_ENTSCHULDIGT')` | not null | `ANWESEND` |
+| `full_absence` | `ENUM('ABWESEND', 'ENTSCHULDIGT')` | nullable; gesetzt, wenn der ganze Schultag versäumt wurde (V7) | `NULL` |
+| `full_unexcused_minutes` | `INT` | not null, default `0`; unentschuldigte Minuten des ganzen Fehltags (V7) | `0` |
+| `full_excused_minutes` | `INT` | not null, default `0`; entschuldigte Minuten des ganzen Fehltags (V7) | `0` |
 | `created_at` | `DATETIME` | not null, UTC | `2026-10-12 05:45:00` |
 | `changed_at` | `DATETIME` | not null, UTC | `2026-10-12 08:15:12` |
 
@@ -271,6 +320,35 @@ Status und Minutenwirkung:
 | `ABWESEND` | unentschuldigte Minuten |
 | `ENTSCHULDIGT`, `MIT_ATTEST_ENTSCHULDIGT`, `BETRIEBLICH_ENTSCHULDIGT` | entschuldigte Minuten |
 
+Ein ganzer Fehltag liegt vor, wenn der Unterricht des Tages beendet ist, keine
+Anwesenheit erfasst ist und alle geplanten Minuten als Fehlminuten gebucht
+sind. Bleibt ein Teil unentschuldigt, gilt der Tag als
+`ABWESEND`, sonst als `ENTSCHULDIGT`. Das Backend gleicht die Tageskonten in
+`student` über die Änderung von `full_absence` und den beiden Minutenspalten
+ab.
+
+### `planned_attendance_status`
+
+Eine **Vormerkung**: ein für einen künftigen Zeitraum eingetragener Status,
+etwa eine angekündigte Entschuldigung (V8). Der Minutenabgleich blendet sie in
+den Statusverlauf des Tages ein; ein tatsächlich erfasstes Statusereignis ab
+ihrem Beginn geht vor.
+
+| Column | MySQL type | Rules | Example |
+| --- | --- | --- | --- |
+| `id` | `BIGINT` | primary key, auto increment | `8` |
+| `student_id` | `BIGINT` | not null, foreign key to `student.id` | `101` |
+| `attendance_date` | `DATE` | not null, local date in `Europe/Berlin` | `2026-10-19` |
+| `starts_at` | `DATETIME` | not null, UTC | `2026-10-19 05:30:00` |
+| `ends_at` | `DATETIME` | not null, UTC; DB CHECK `starts_at < ends_at` | `2026-10-19 13:00:00` |
+| `status` | `ENUM('ENTSCHULDIGT', 'BETRIEBLICH_ENTSCHULDIGT')` | not null | `ENTSCHULDIGT` |
+| `changed_by_staff_id` | `BIGINT` | not null, foreign key to `staff.id` | `1` |
+| `deletion_date_id` | `BIGINT` | not null, foreign key to `deletion_date.id` | `5` |
+| `created_at` | `DATETIME` | not null, UTC | `2026-10-12 09:00:00` |
+
+`INDEX(student_id, attendance_date, starts_at)` unterstützt die Abfrage je
+Schüler und Tag. Der Retention-Job löscht Vormerkungen mit ihrer Löschfrist.
+
 ### `attendance_audit`
 
 Unveränderliches Ereignis- und Buchungsprotokoll. Es dokumentiert
@@ -282,7 +360,7 @@ Statuswechsel, Kontodeltas, Ereignisart und optionalen Auslöser.
 | `student_id` | `BIGINT` | not null, foreign key to `student.id` | `101` |
 | `attendance_id` | `BIGINT` | nullable, foreign key to `attendance.id`; set for normal attendance audits | `900` |
 | `deletion_date_id` | `BIGINT` | not null, foreign key to `deletion_date.id` | `5` |
-| `event_type` | `ENUM('SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'ACCOUNT_RESET')` | not null | `STATUS_CHANGE` |
+| `event_type` | `ENUM('SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'TIMED_EXCUSAL', 'LESSON_CANCELLATION')` | not null; die letzten drei seit V7 und V10 | `STATUS_CHANGE` |
 | `changed_by_staff_id` | `BIGINT` | nullable, foreign key to `staff.id` | `1` |
 | `terminal_id` | `INT` | nullable, foreign key to `terminal.terminal_id` | `NULL` |
 | `old_status` | same enum as `attendance.status` | nullable; set only with `new_status` | `ANWESEND` |
@@ -290,18 +368,31 @@ Statuswechsel, Kontodeltas, Ereignisart und optionalen Auslöser.
 | `occurred_at` | `DATETIME` | not null, fachlicher UTC-Zeitpunkt | `2026-10-12 08:15:00` |
 | `unexcused_minutes_delta` | `INT` | not null, default `0`, signed | `0` |
 | `excused_minutes_delta` | `INT` | not null, default `0`, signed | `45` |
+| `request_id` | `CHAR(36)` | nullable; Anfrage-ID einer händischen Buchung, `UNIQUE(attendance_id, request_id)` (V7) | `NULL` |
+| `excusal_ends_at` | `DATETIME` | nullable, UTC; Ende einer befristeten Entschuldigung, nach `occurred_at` (V7) | `2026-10-12 10:00:00` |
+| `excusal_status` | `ENUM('ENTSCHULDIGT', 'BETRIEBLICH_ENTSCHULDIGT', 'MIT_ATTEST_ENTSCHULDIGT')` | nullable; Status der befristeten Entschuldigung (V7) | `ENTSCHULDIGT` |
+| `excusal_reason` | `VARCHAR(250)` | nullable; optionaler Grund der befristeten Entschuldigung (V7) | `Arzttermin` |
+| `note` | `VARCHAR(200)` | nullable; Pflichtvermerk händischer Fehlminuten (V11) | `Unterricht verlassen` |
 | `created_at` | `DATETIME` | not null, technischer UTC-Zeitpunkt | `2026-10-12 08:16:00` |
 
 Normale Audits setzen `attendance_id`; `ACCOUNT_RESET` lässt sie leer. Bei
 gesetzter Attendance muss deren Schüler mit `student_id` übereinstimmen.
-`SCAN` setzt nur `terminal_id`, `STATUS_CHANGE` und `ACCOUNT_RESET` nur
-`changed_by_staff_id`, `DAILY_CLOSE` keine der beiden Referenzen. Der
+`SCAN` setzt nur `terminal_id`; `STATUS_CHANGE`, `ACCOUNT_RESET`,
+`MANUAL_ABSENCE_MINUTES`, `TIMED_EXCUSAL` und `LESSON_CANCELLATION` setzen nur
+`changed_by_staff_id`; `DAILY_CLOSE` setzt keine der beiden Referenzen. Der
 `event_type` beschreibt den Vorgang; die nullable Foreign Keys zeigen den
 Auslöser.
 
+Nur `TIMED_EXCUSAL` füllt die drei `excusal_*`-Spalten und setzt keinen
+Statuswechsel; das sichert ein DB-CHECK aus V7. `MANUAL_ABSENCE_MINUTES` bucht
+**händische Fehlminuten** mit Vermerk; eine Rücknahme ist ein weiterer Audit
+mit negativem Delta. `LESSON_CANCELLATION` hält die Neuberechnung nach dem
+Eintragen oder Zurücknehmen eines Unterrichtsausfalls fest.
+
 Bei einem Statuswechsel sind `old_status` und `new_status` gesetzt. Ohne
-Statuswechsel sind beide `NULL`. Ein normales Audit muss einen Statuswechsel
-oder mindestens ein Delta ungleich `0` enthalten. Ein Reset-Audit darf beide
+Statuswechsel sind beide `NULL`. Ein normales Audit muss einen Statuswechsel,
+eine befristete Entschuldigung oder mindestens ein Delta ungleich `0`
+enthalten. Ein Reset-Audit darf beide
 Deltas `0` enthalten: Ohne eigene Reset-Tabelle ist dieser Marker nötig, um
 auch den manuellen Reset eines bereits leeren Kontos nachzuweisen.
 
@@ -365,9 +456,11 @@ ohne abgeschlossene Fachverarbeitung hinterließe und der Retry blockiert wäre.
    legt sonst den `raw_scan` innerhalb der gemeinsamen Transaktion an.
 3. Persistiertes Terminal und verifizierte Clientidentität müssen zur
    gemeldeten Nummer passen. Der Terminalraum bestimmt den Scanraum.
-4. Die Scanzeit muss in einem Slot liegen. Der Slot muss zum Stundenplan der
-   aktuellen Schülerklasse gehören; der aktive Block muss ihr über
-   `class_block_assignment` zugeordnet sein.
+4. Die Scanzeit muss in einem stattfindenden Slot liegen oder, ab 07:30 Uhr
+   Berliner Zeit, vor einem solchen Slot desselben Tages (**frühes
+   Einstechen**); dann zählt der nächste Slot. Der Slot muss zum Stundenplan
+   der aktuellen Schülerklasse gehören, im Raum des Terminals liegen, und der
+   aktive Block muss der Klasse über `class_block_assignment` zugeordnet sein.
 5. Ein Scan setzt nur `ABWESEND` oder `BETRIEBLICH_ENTSCHULDIGT` zum
    Scanzeitpunkt auf `ANWESEND`. Jeder andere Status, einschließlich `ANWESEND`, wird
    abgelehnt; Schüler dürfen ihren Status nicht selbst korrigieren.
@@ -375,9 +468,12 @@ ohne abgeschlossene Fachverarbeitung hinterließe und der Retry blockiert wäre.
    gespeichert. Das Terminal erhält nur eine neutrale Antwort ohne UID,
    Namen, Klasse oder Status.
 
-Scans in Pausen, außerhalb eines Slots, in einem falschen Raum oder ohne
-eindeutige aktive Zuordnung sind ungültig. `scanned_at` darf nicht nach dem
-Backend-Eingangszeitpunkt liegen.
+Scans vor 07:30 Uhr, nach dem letzten Slot des Tages, für einen Slot in einem
+anderen Raum oder ohne eindeutige aktive Zuordnung sind ungültig. Ausgefallene
+Slots zählen nicht. `scanned_at` muss sekundengenau sein. Liegt der Zeitpunkt
+höchstens eine Minute nach dem Backend-Eingang, zählt der Scan zur
+Eingangszeit; bei größerer Abweichung wird er endgültig abgelehnt. `raw_scan`
+behält dabei den gemeldeten Zeitpunkt.
 
 Gepufferte Scans werden pro Terminal vor frischen Scans zugestellt.
 Verschiedene Terminals können dennoch eine vertauschte Ankunftsreihenfolge
@@ -483,6 +579,9 @@ mehr bestehen. Schüler, Staff, Terminals und Räume bleiben erhalten.
 | Teacher assignment | primary key `(teacher_class.staff_id, teacher_class.school_class_id)` |
 | Class block assignment | primary key `(class_block_assignment.school_class_id, class_block_assignment.block_assignment_id)`; backend requires the same current block plan. |
 | Scan idempotency | primary key `raw_scan.scan_id` |
+| Raw scan retention and log view | `INDEX(raw_scan.created_at)` (V2), `INDEX(raw_scan.scanned_at)` (V12) |
+| Manual booking idempotency | `UNIQUE(attendance_audit.attendance_id, attendance_audit.request_id)` (V7) |
+| Lesson cancellation | `UNIQUE(lesson_cancellation.class_id, lesson_date, start_time)` (V10) |
 | Daily attendance | `UNIQUE(attendance.student_id, attendance.attendance_date)` |
 | Audit reconciliation | `INDEX(attendance_audit.attendance_id)`, `INDEX(attendance_audit.occurred_at)` |
 | Retention | `UNIQUE(deletion_date.delete_after)`, `INDEX(attendance_audit.deletion_date_id)` |
@@ -490,7 +589,7 @@ mehr bestehen. Schüler, Staff, Terminals und Räume bleiben erhalten.
 | Interval order | DB CHECKs require `starts_on <= ends_on` for blocks and plans, and `start_time <= end_time` for slots (V3–V5); equal boundaries are allowed. |
 | Block validity | Backend rejects blocks outside their block plan and overlapping blocks in one plan. |
 | Timetable reuse | Backend rejects the same timetable for classes whose assigned blocks overlap in time. |
-| Slot validity | Backend planning must reject overlaps in one timetable (#40); interval order is enforced by the DB CHECK above. |
+| Slot validity | Backend planning rejects overlaps in one timetable (#40); interval order is enforced by the DB CHECK above. |
 | Room resolution | Backend rejects same-room slot overlaps across simultaneously active assignments. |
 | Audit actor | Backend enforces event-specific Staff/Terminal references and their mutual exclusion. |
 | Audit content | Backend enforces status-pair consistency; only a Reset-Audit may have no status change and two zero deltas. |
@@ -533,6 +632,11 @@ Requests keine Überschneidung einschleusen.
 - `room 1 — 0..1 terminal`
 - `room 1 — N timetable_slot`
 - `timetable 1 — N timetable_slot`
+- `timetable 1 — N timetable_period`
+- `staff 0..1 — N timetable_slot` als unterrichtende Lehrkraft
+- `school_class 1 — N lesson_cancellation`
+- `student 1 — N planned_attendance_status`; jede Vormerkung hat eine
+  `deletion_date` und die eintragende Person in `staff`
 - `block_plan 1 — N block_assignment`
 - `block_plan 1 — N school_class`
 - `timetable 1 — N school_class`

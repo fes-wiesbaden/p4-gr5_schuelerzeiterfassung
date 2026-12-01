@@ -8,6 +8,8 @@ export const pageErrorTarget: InjectionKey<Ref<HTMLElement | undefined>> =
 <script setup lang="ts">
 import { inject, ref, watch } from 'vue'
 
+import { clearNotice } from '@/notice'
+
 const props = defineProps<{ message: string }>()
 const target = inject(pageErrorTarget, undefined)
 const alert = ref<HTMLElement>()
@@ -16,6 +18,8 @@ watch(
   [alert, () => props.message, () => target?.value],
   ([element]) => {
     if (!element?.isConnected) return
+    // Eine ältere Erfolgsmeldung soll nicht neben dem Fehler stehen bleiben
+    clearNotice()
     const dialog = element.closest('dialog')
     if (dialog && !dialog.open) return
     if (!dialog) window.scrollTo({ top: 0, behavior: 'instant' })

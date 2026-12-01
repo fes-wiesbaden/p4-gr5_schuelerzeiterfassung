@@ -1,24 +1,21 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
+import { loadClasses, type SchoolClass } from '@/api/attendance'
+import { loadData } from '@/api/client'
+import { formatAbsenceTotals, personLabel, type Student } from '@/api/students'
 import MasterDataList from '@/components/MasterDataList.vue'
+import PageError from '@/components/PageError.vue'
 import StudentFormFields from '@/components/StudentFormFields.vue'
 import StudentRfidAssignments from '@/components/StudentRfidAssignments.vue'
-import { loadData } from '@/api/client'
-import {
-  formatAbsenceTotals,
-  studentLabel,
-  type Student,
-  type StudentClass
-} from '@/api/students'
 import { useAuthStore } from '@/stores/auth'
 
 const props = defineProps<{ classId?: number }>()
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
-const classes = ref<StudentClass[]>([])
+const classes = ref<SchoolClass[]>([])
 const staffId = ref<number>()
 const error = ref('')
 const loading = ref(true)
@@ -28,7 +25,7 @@ const selection = computed({
       (entry) =>
         String(entry.id) === (props.classId?.toString() ?? route.query.klasse)
     ),
-  set: (entry: StudentClass | undefined) => {
+  set: (entry: SchoolClass | undefined) => {
     void router.replace({
       name: 'schueler',
       query: entry ? { klasse: entry.id } : {}
@@ -89,7 +86,7 @@ const columns = computed(() => [
   }
 ])
 // Sortiert wie angezeigt: erst ganze Fehltage, dann die Minuten der Fehlstunden
-function absenceOrder(days: number, partialMinutes = 0) {
+function absenceOrder(days: number, partialMinutes: number) {
   return days * 1_000_000 + partialMinutes
 }
 function classCode(row: Student) {
@@ -99,14 +96,16 @@ function classCode(row: Student) {
 }
 // Lehrkräfte legen Schüler nur in Klassen an, die sie selbst leiten
 const createHint = computed(() => {
-  if (auth.isAdmin || loading.value) return ''
-  if (!managedClasses.value.length)
+  // Auf der Fehlerseite einer fremden oder unbekannten Klasse kein Hinweis
+  if (auth.isAdmin || loading.value || (classPage.value && !selection.value))
+    return ''
+  const own = managedClasses.value.map((entry) => entry.classCode)
+  if (!own.length)
     return 'Neue Schüler legt die Klassenleitung oder die Verwaltung an.'
-  if (managedClasses.value.length < classes.value.length)
-    return `Neue Schüler kannst du in deiner eigenen Klasse anlegen (${managedClasses.value
-      .map((entry) => entry.classCode)
-      .join(', ')}).`
-  return ''
+  if (own.length === classes.value.length) return ''
+  return own.length === 1
+    ? `Neue Schüler kannst du in deiner eigenen Klasse anlegen (${own[0]}).`
+    : `Neue Schüler kannst du in deinen eigenen Klassen anlegen (${own.join(', ')}).`
 })
 const profileContext = computed(() =>
   classPage.value
@@ -119,7 +118,7 @@ const profileContext = computed(() =>
 onMounted(async () => {
   try {
     const [available, currentStaffId] = await Promise.all([
-      loadData<StudentClass[]>('/api/classes'),
+      loadClasses(),
       loadData<number>('/api/staff-id')
     ])
     classes.value = available
@@ -133,7 +132,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <RouterLink v-if="classPage" class="back" :to="{ name: 'klassen' }">
+  <RouterLink v-if="classPage" class="back-link" :to="{ name: 'klassen' }">
     <i class="pi pi-arrow-left" aria-hidden="true" /> Zur Klassenliste
   </RouterLink>
   <h1 v-if="loading || error || (classPage && !selection)">{{ title }}</h1>
@@ -155,7 +154,7 @@ onMounted(async () => {
     search-placeholder="Name oder Klasse suchen"
     :search-text="classCode"
     :columns="columns"
-    :label="studentLabel"
+    :label="personLabel"
     @saved="createClassId = undefined"
   >
     <template #filter="{ saving }">
@@ -177,7 +176,7 @@ onMounted(async () => {
           query: profileContext
         }"
       >
-        {{ studentLabel(row) }}
+        {{ personLabel(row) }}
       </RouterLink>
     </template>
     <template #form>
@@ -198,19 +197,18 @@ onMounted(async () => {
     </template>
   </MasterDataList>
   <p v-if="createHint && !error" class="create-hint">{{ createHint }}</p>
-  <details v-if="!classPage && !auth.isAdmin && !loading" class="cards">
-    <summary>RFID-Karten deiner Klassen anzeigen</summary>
+  <details v-if="!classPage && !loading" class="cards">
+    <summary>RFID-Karten anzeigen</summary>
     <StudentRfidAssignments />
   </details>
 </template>
 
 <style scoped>
-a {
+a:not(.back-link) {
   color: var(--accent);
 }
 
-.back {
-  display: inline-block;
+.back-link {
   margin-bottom: 1rem;
 }
 

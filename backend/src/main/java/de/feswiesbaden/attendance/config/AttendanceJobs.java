@@ -33,7 +33,7 @@ public class AttendanceJobs {
     try {
       LOG.info("DAILY_CLOSE changedDays={}", accounting.closeDueDays());
     } catch (RuntimeException failure) {
-      LOG.error("DAILY_CLOSE_FAILED");
+      LOG.error("DAILY_CLOSE_FAILED type={}", failure.getClass().getSimpleName());
     }
   }
 }

@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { expect, it, vi } from 'vitest'
 
@@ -6,21 +6,14 @@ import { confirmAction } from '@/confirm'
 import ConfirmDialog from './ConfirmDialog.vue'
 
 it('fragt über den eigenen Dialog nach und meldet die Entscheidung', async () => {
-  // jsdom kennt showModal und close des dialog-Elements nicht
-  HTMLDialogElement.prototype.showModal = vi.fn(function (
-    this: HTMLDialogElement
-  ) {
-    this.open = true
-  })
-  HTMLDialogElement.prototype.close = vi.fn(function (this: HTMLDialogElement) {
-    this.open = false
-  })
   const browserConfirm = vi.spyOn(window, 'confirm')
   const wrapper = mount(ConfirmDialog, { attachTo: document.body })
 
   const declined = confirmAction({ title: 'Eintrag löschen?', danger: true })
-  await nextTick()
+  await flushPromises()
   expect(wrapper.get('h2').text()).toBe('Eintrag löschen?')
+  // Der sichere Knopf erhält den Fokus
+  expect(document.activeElement?.textContent?.trim()).toBe('Abbrechen')
   await wrapper.get('button').trigger('click')
   expect(await declined).toBe(false)
 
@@ -34,7 +27,6 @@ it('fragt über den eigenen Dialog nach und meldet die Entscheidung', async () =
   await confirm.trigger('click')
   expect(await accepted).toBe(true)
   expect(browserConfirm).not.toHaveBeenCalled()
-  wrapper.unmount()
 })
 
 it('nutzt ohne eingebundenen Dialog die Rückfrage des Browsers', async () => {

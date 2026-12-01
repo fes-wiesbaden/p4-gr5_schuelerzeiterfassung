@@ -1,7 +1,7 @@
 package de.feswiesbaden.attendance.service;
 
-import de.feswiesbaden.attendance.entities.DeletionDate;
 import de.feswiesbaden.attendance.repository.DeletionDateRepository;
+import de.feswiesbaden.attendance.repository.DeletionDateRepository.DeletionDate;
 import java.time.LocalDate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -21,6 +21,7 @@ public class DeletionDateService {
     return deletionDates.getOrCreate(deletionDateFor(endsOn));
   }
 
+  /** Liefert die ID des Löschdatums zum Planende oder null, ohne ein Löschdatum anzulegen */
   public Long findId(LocalDate endsOn) {
     return deletionDates.findId(deletionDateFor(endsOn));
   }

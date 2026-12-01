@@ -13,7 +13,10 @@ defineProps<{ denied?: boolean }>()
       Unter dieser Adresse gibt es keine Seite. Vielleicht hat sich ein
       Tippfehler eingeschlichen oder ein Lesezeichen ist veraltet.
     </p>
-    <RouterLink class="not-found__link" :to="{ name: 'live-anwesenheit' }">
+    <RouterLink
+      class="back-link not-found__link"
+      :to="{ name: 'live-anwesenheit' }"
+    >
       <i class="pi pi-arrow-left" aria-hidden="true" />
       Zur Live-Anwesenheit
     </RouterLink>
@@ -31,12 +34,7 @@ defineProps<{ denied?: boolean }>()
 }
 
 .not-found__link {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
   min-height: 44px;
-  color: var(--accent-ink);
   font-weight: 600;
-  text-underline-offset: 3px;
 }
 </style>

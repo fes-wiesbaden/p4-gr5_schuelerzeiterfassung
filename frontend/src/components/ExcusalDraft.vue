@@ -1,15 +1,10 @@
 <script setup lang="ts">
-import PageError from '@/components/PageError.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
 import Checkbox from 'primevue/checkbox'
 import InputText from 'primevue/inputtext'
-import GermanDateInput from './GermanDateInput.vue'
-import { STATUS_LABELS } from '@/api/attendance'
-import GermanTimeInput from './GermanTimeInput.vue'
 
 import {
-  AssistantRequestError,
   confirmExcusal,
   previewExcusal,
   type ExcusalDay,
@@ -19,20 +14,33 @@ import {
   type ExcusalScope,
   type ExcusalStatus
 } from '@/api/assistant'
-import { loadClasses, todayInBerlin, type SchoolClass } from '@/api/attendance'
-import { loadData } from '@/api/client'
+import { loadClasses, STATUS_LABELS, type SchoolClass } from '@/api/attendance'
+import { ApiError, errorText, loadData } from '@/api/client'
 import {
   classOfNamedStudent,
   matchesName,
   normalizeName,
-  studentLabel,
+  personLabel,
   type Student as StudentRecord
 } from '@/api/students'
-import { formatDate, timePattern, toCalendarDate, toIsoDate } from '@/dateTime'
+import GermanDateInput from '@/components/GermanDateInput.vue'
+import GermanTimeInput from '@/components/GermanTimeInput.vue'
+import PageError from '@/components/PageError.vue'
+import {
+  dateHint,
+  formatDate,
+  formatTime,
+  isClockTime,
+  timeHint,
+  toCalendarDate,
+  toIsoDate,
+  todayInBerlin
+} from '@/dateTime'
+import { confirmLateExcuse } from '@/excuseDeadline'
 
 const props = defineProps<{ hint: ExcusalHint }>()
 const emit = defineEmits<{
-  confirmed: [impact: ExcusalImpact]
+  confirmed: [impact: ExcusalImpact, studentName: string]
   cancel: []
 }>()
 
@@ -41,19 +49,20 @@ type Student = Pick<
   'id' | 'firstName' | 'lastName' | 'birthDate'
 >
 
+// Übernimmt nur gültige Angaben aus dem Chat, sonst bleibt das Feld leer
+function hintedDate(value?: string | null) {
+  return value && toCalendarDate(value) ? value : ''
+}
+
+function hintedTime(value?: string | null) {
+  const time = formatTime(value ?? '')
+  return isClockTime(time) ? time : ''
+}
+
 const today = todayInBerlin()
-const clockTime = new RegExp(`^${timePattern}$`)
-const date = ref(
-  toCalendarDate(props.hint.date ?? '') ? (props.hint.date ?? '') : ''
-)
-const startsAt = ref(
-  /^\d{2}:\d{2}$/.test(props.hint.startsAt ?? '')
-    ? (props.hint.startsAt ?? '')
-    : ''
-)
-const endsAt = ref(
-  /^\d{2}:\d{2}$/.test(props.hint.endsAt ?? '') ? (props.hint.endsAt ?? '') : ''
-)
+const date = ref(hintedDate(props.hint.date))
+const startsAt = ref(hintedTime(props.hint.startsAt))
+const endsAt = ref(hintedTime(props.hint.endsAt))
 const scope = ref<ExcusalScope>(
   props.hint.scope ??
     (props.hint.endDate
@@ -62,9 +71,7 @@ const scope = ref<ExcusalScope>(
         ? 'time'
         : 'day')
 )
-const endDate = ref(
-  toCalendarDate(props.hint.endDate ?? '') ? (props.hint.endDate ?? '') : ''
-)
+const endDate = ref(hintedDate(props.hint.endDate))
 const reason = ref((props.hint.reason ?? '').slice(0, 250))
 const status = ref<ExcusalStatus>(props.hint.status ?? 'ENTSCHULDIGT')
 const hasCertificate = computed({
@@ -93,25 +100,22 @@ const previewPanel = ref<HTMLElement>()
 const selectedStudent = computed(() =>
   students.value.find(({ id }) => id === studentId.value)
 )
-const timeHint = 'Gib die Uhrzeit im Format HH:MM ein, zum Beispiel 08:00.'
 // Erster Grund, der eine Vorschau verhindert. Leer bedeutet: alles vollständig
 const previewProblem = computed(() => {
   if (!classId.value) return 'Wähle zuerst eine Klasse aus.'
-  if (!studentId.value) return 'Wähle eine Schülerin oder einen Schüler aus.'
+  if (!studentId.value) return 'Wähle einen Schüler aus.'
   const dateLabel = scope.value === 'range' ? 'Erster Tag' : 'Datum'
-  if (!date.value)
-    return `„${dateLabel}“: Gib ein gültiges Datum im Format TT.MM.JJJJ ein.`
+  if (!date.value) return `„${dateLabel}“: ${dateHint}`
   if (scope.value === 'time') {
     if (date.value > today)
       return 'Bestimmte Uhrzeiten lassen sich nur für heute oder vergangene Tage entschuldigen. Wähle für kommende Tage den Umfang „Ganzer Schultag“.'
-    if (!clockTime.test(startsAt.value)) return `„Von“: ${timeHint}`
-    if (!clockTime.test(endsAt.value)) return `„Bis“: ${timeHint}`
+    if (!isClockTime(startsAt.value)) return `„Von“: ${timeHint}`
+    if (!isClockTime(endsAt.value)) return `„Bis“: ${timeHint}`
     if (startsAt.value >= endsAt.value)
       return '„Bis“ muss nach „Von“ liegen. Prüfe die beiden Uhrzeiten.'
   }
   if (scope.value === 'range') {
-    if (!endDate.value)
-      return '„Letzter Tag“: Gib ein gültiges Datum im Format TT.MM.JJJJ ein.'
+    if (!endDate.value) return `„Letzter Tag“: ${dateHint}`
     if (endDate.value <= date.value)
       return 'Der letzte Tag muss nach dem ersten Tag liegen. Wähle für einen einzelnen Tag den Umfang „Ganzer Schultag“.'
     if (status.value !== 'MIT_ATTEST_ENTSCHULDIGT')
@@ -153,7 +157,7 @@ const previewRows = computed(() => {
 const nameCounts = computed(() => {
   const counts = new Map<string, number>()
   for (const student of students.value) {
-    const name = normalizeName(studentLabel(student))
+    const name = normalizeName(personLabel(student))
     counts.set(name, (counts.get(name) ?? 0) + 1)
   }
   return counts
@@ -168,7 +172,7 @@ function previewLabel(day: ExcusalDay) {
 
 // Gleichnamige Personen unterscheidet das Geburtsdatum
 function label(student: Student) {
-  const name = studentLabel(student)
+  const name = personLabel(student)
   return (nameCounts.value.get(normalizeName(name)) ?? 0) > 1
     ? `${name} · ${formatDate(student.birthDate)}`
     : name
@@ -270,24 +274,32 @@ async function calculatePreview() {
     await nextTick()
     previewPanel.value?.scrollIntoView?.({ block: 'nearest' })
   } catch (failure) {
-    error.value =
-      failure instanceof Error ? failure.message : 'Vorschau fehlgeschlagen.'
+    error.value = errorText(
+      failure,
+      'Die Vorschau konnte nicht berechnet werden. Prüfe die Verbindung.'
+    )
   } finally {
     busy.value = false
   }
 }
 
 async function book() {
-  if (!preview.value?.id || busy.value) return
+  if (!preview.value?.id || !selectedStudent.value || busy.value) return
+  const name = personLabel(selectedStudent.value)
+  // Vormerkungen liegen in der Zukunft und können die Frist nicht überschreiten
+  const days = preview.value.impact.days.map(({ date }) => date)
+  if (!(await confirmLateExcuse(days)) || !preview.value?.id) return
   busy.value = true
   error.value = ''
   try {
-    emit('confirmed', await confirmExcusal(preview.value.id))
+    emit('confirmed', await confirmExcusal(preview.value.id), name)
   } catch (failure) {
-    error.value =
-      failure instanceof Error ? failure.message : 'Buchung fehlgeschlagen.'
+    error.value = errorText(
+      failure,
+      'Die Buchung konnte nicht bestätigt werden. Prüfe die Verbindung.'
+    )
     if (
-      failure instanceof AssistantRequestError &&
+      failure instanceof ApiError &&
       failure.status >= 400 &&
       failure.status < 500
     ) {
@@ -321,13 +333,13 @@ onUnmounted(() => classRequest.abort())
           </select>
         </label>
         <label>
-          Schüler/in
+          Schüler
           <select
             v-model="studentId"
             required
             :disabled="loadingStudents || !students.length"
           >
-            <option :value="undefined" disabled>Schüler/in auswählen</option>
+            <option :value="undefined" disabled>Schüler auswählen</option>
             <option
               v-for="student in students"
               :key="student.id"
@@ -402,7 +414,7 @@ onUnmounted(() => classRequest.abort())
       <PageError v-else-if="selectionError" :message="selectionError" />
       <p v-else-if="!classes.length">Es sind keine Klassen verfügbar.</p>
       <p v-else-if="classId && !students.length">
-        In dieser Klasse sind keine Schülerinnen und Schüler erfasst.
+        In dieser Klasse sind keine Schüler erfasst.
       </p>
       <PageError :message="error" />
       <div class="excusal__actions">

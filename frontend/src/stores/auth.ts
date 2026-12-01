@@ -18,7 +18,7 @@ function announceSessionChange() {
   try {
     window.localStorage.setItem(staffSessionChangedKey, crypto.randomUUID())
   } catch {
-    // Die sitzungsgebundene Wiederherstellung funktioniert auch ohne Tab-Signal.
+    // Die sitzungsgebundene Wiederherstellung funktioniert auch ohne Tab-Signal
   }
 }
 
@@ -26,8 +26,11 @@ function announceSessionChange() {
 // vorhandene Benutzernamen möglich ist. Verbindungsfehler haben einen eigenen Hinweis
 const LOGIN_FAILED =
   'Benutzername oder Passwort stimmen nicht. Bitte prüfe beide Eingaben.'
-const SERVER_UNREACHABLE =
-  'Server nicht erreichbar. Bitte später erneut versuchen.'
+// HTTP 403 heißt: Das CSRF-Token fehlte. Die Antwort setzt ein neues Token,
+// deshalb gelingt der nächste Versuch. Die Zugangsdaten wurden nicht geprüft
+const LOGIN_TOKEN_EXPIRED =
+  'Die Sicherheitsprüfung der Anmeldung ist abgelaufen. Bitte melde dich erneut an.'
+const SERVER_UNREACHABLE = 'Server nicht erreichbar. Versuch es später erneut.'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -55,7 +58,8 @@ export const useAuthStore = defineStore('auth', () => {
       const response = await postJson('/api/login', { username, password })
 
       if (!response.ok) {
-        errorMessage.value = LOGIN_FAILED
+        errorMessage.value =
+          response.status === 403 ? LOGIN_TOKEN_EXPIRED : LOGIN_FAILED
         return false
       }
 
@@ -93,7 +97,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const response = await postJson('/api/logout', {})
       if (!response.ok && response.status !== 401) {
-        errorMessage.value = 'Abmeldung fehlgeschlagen. Bitte erneut versuchen.'
+        errorMessage.value = 'Abmeldung fehlgeschlagen. Versuch es erneut.'
         return false
       }
       clearSession()
@@ -104,7 +108,7 @@ export const useAuthStore = defineStore('auth', () => {
       return true
     } catch {
       errorMessage.value =
-        'Abmeldung nicht bestätigt: Server nicht erreichbar. Bitte erneut versuchen.'
+        'Abmeldung nicht bestätigt: Server nicht erreichbar. Versuch es erneut.'
       return false
     } finally {
       busy.value = false
@@ -124,6 +128,8 @@ export const useAuthStore = defineStore('auth', () => {
       sessionChecked.value = response.ok || response.status === 401
     } catch {
       if (signal?.aborted) return
+      // Ohne Verbindung bleibt ein gespeicherter Stundenplan-Entwurf erhalten;
+      // setUser(null) würde ihn verwerfen
       user.value = null
       sessionChecked.value = false
     }

@@ -9,6 +9,7 @@ import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/** Beendet eine Sitzung mit 401, sobald das angemeldete Mitarbeiterkonto gelöscht wurde */
 public class StaffSessionFilter extends OncePerRequestFilter {
   private final StaffLoginService staff;
 

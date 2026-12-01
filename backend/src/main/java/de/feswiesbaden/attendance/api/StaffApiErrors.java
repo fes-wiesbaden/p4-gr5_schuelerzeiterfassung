@@ -51,15 +51,17 @@ class StaffApiErrors {
     return error(HttpStatus.BAD_REQUEST, "INVALID_TIMETABLE_IMAGE");
   }
 
-  /** Nennt beim Stundenplan-Import zusätzlich die Position der fehlerhaften Unterrichtszeit */
+  /**
+   * Nennt beim Stundenplan-Import zusätzlich die Position der fehlerhaften Unterrichtszeit. Fehler
+   * einer Unterrichtszeit sind 400; Fehler des Plans oder der Klasse erhalten denselben Status und
+   * Code wie außerhalb des Imports, etwa 404 NOT_FOUND
+   */
   @ExceptionHandler(TimetableImportException.class)
   ResponseEntity<Map<String, Object>> importError(TimetableImportException exception) {
-    var body = new LinkedHashMap<String, Object>();
-    body.put("code", exception.getMessage());
-    body.put("slotIndex", exception.slotIndex());
-    // Fehler einer Unterrichtszeit sind 400; Fehler des Plans oder der Klasse behalten ihren
-    // üblichen Status, etwa 403, 404 oder 409
     var known = exception.slotIndex() == null ? known(exception.getMessage()) : null;
+    var body = new LinkedHashMap<String, Object>();
+    body.put("code", known == null ? exception.getMessage() : known.getBody().get("code"));
+    body.put("slotIndex", exception.slotIndex());
     return ResponseEntity.status(known == null ? HttpStatus.BAD_REQUEST : known.getStatusCode())
         .body(body);
   }
@@ -98,7 +100,6 @@ class StaffApiErrors {
               "TIMETABLE_SLOT_NOT_FOUND" ->
           error(HttpStatus.NOT_FOUND, "NOT_FOUND");
       case "ADMINISTRATOR_REQUIRED",
-              "TEACHER_REQUIRED",
               "CLASS_MANAGEMENT_DENIED",
               "CLASS_TEACHER_ASSIGNMENT_DENIED",
               "STAFF_REQUIRED" ->
@@ -110,6 +111,7 @@ class StaffApiErrors {
               "CLASS_PLAN_CHANGED",
               "CLASS_HAS_REMAINING_SLOTS",
               "CLASS_NOT_FULLY_ACCOUNTED",
+              "RESET_DAY_LOCKED",
               "OVERLAPPING_TIMETABLE_SLOT",
               "OVERLAPPING_BLOCK_ASSIGNMENT",
               "BLOCK_ASSIGNMENT_BELONGS_TO_ANOTHER_PLAN",

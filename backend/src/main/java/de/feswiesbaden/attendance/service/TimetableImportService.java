@@ -1,6 +1,6 @@
 package de.feswiesbaden.attendance.service;
 
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.BERLIN;
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinToday;
 
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
 import de.feswiesbaden.attendance.service.TimetableService.ImportSlot;
@@ -60,8 +60,12 @@ public class TimetableImportService {
     if (target == null) {
       return new Imported(timetables.importTimetable(name, slots, null, null, null), null);
     }
+    if (target.validUntil() != null
+        && (target.validFrom() == null || target.validUntil().isBefore(target.validFrom()))) {
+      throw new TimetableImportException("INVALID_TIMETABLE_VALID_FROM", null);
+    }
     if (target.id() != null) {
-      var today = clock.instant().atZone(BERLIN).toLocalDate();
+      var today = berlinToday(clock);
       if (target.validFrom() == null || !target.validFrom().isAfter(today)) {
         throw new TimetableImportException("INVALID_TIMETABLE_VALID_FROM", null);
       }

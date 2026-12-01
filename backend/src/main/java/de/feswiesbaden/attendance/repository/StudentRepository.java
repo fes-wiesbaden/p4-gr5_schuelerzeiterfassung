@@ -1,16 +1,14 @@
 package de.feswiesbaden.attendance.repository;
 
-import de.feswiesbaden.attendance.entities.SchoolClass;
-import de.feswiesbaden.attendance.entities.Student;
-import de.feswiesbaden.attendance.service.StudentService.StudentView;
-import jakarta.persistence.EntityManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -19,7 +17,7 @@ import org.springframework.stereotype.Repository;
  */
 @Repository
 public class StudentRepository {
-  private static final String STUDENT_COLUMNS =
+  private static final String SELECT_STUDENTS =
       "SELECT id, first_name, last_name, birth_date, school_class_id,"
           + " unexcused_minutes_account, excused_minutes_account,"
           + " unexcused_days_account, excused_days_account,"
@@ -30,29 +28,26 @@ public class StudentRepository {
 
   private final JdbcTemplate jdbc;
 
-  private final EntityManager entityManager;
-
-  public StudentRepository(JdbcTemplate jdbc, EntityManager entityManager) {
+  public StudentRepository(JdbcTemplate jdbc) {
     this.jdbc = jdbc;
-    this.entityManager = entityManager;
   }
 
   /** Liefert die Schüler einer Klasse ohne Kartenkennungen nach Nachname und Vorname sortiert */
   public List<StudentView> findByClassId(Long classId) {
     return jdbc.query(
-        STUDENT_COLUMNS + " WHERE school_class_id = ? ORDER BY last_name, first_name, id",
-        this::data,
+        SELECT_STUDENTS + " WHERE school_class_id = ? ORDER BY last_name, first_name, id",
+        this::studentView,
         classId);
   }
 
   /** Liefert sämtliche Schüler der für den Mitarbeiter sichtbaren Klassen */
   public List<StudentView> findAccessible(Long staffId, boolean administrator) {
     return jdbc.query(
-        STUDENT_COLUMNS
+        SELECT_STUDENTS
             + " WHERE school_class_id IN (SELECT c.id FROM school_class c WHERE "
             + SchoolClassRepository.CLASS_ACCESS
             + ") ORDER BY last_name, first_name, id",
-        this::data,
+        this::studentView,
         administrator,
         staffId,
         staffId);
@@ -67,11 +62,11 @@ public class StudentRepository {
   }
 
   /**
-   * Liefert die Zuordnungen vorhandener Karten mit Schülername und Klassenkürzel. Enthalten sind
-   * nur Schüler der Klassen, die der Mitarbeiter als Klassenleitung oder über eine Lehrzuordnung
-   * sehen darf
+   * Liefert die Zuordnungen vorhandener Karten mit Schülername und Klassenkürzel. Die Verwaltung
+   * sieht alle Klassen, eine Lehrkraft nur die Klassen, die sie als Klassenleitung oder über eine
+   * Lehrzuordnung sehen darf
    */
-  public List<RfidAssignment> findRfidAssignments(Long staffId, boolean administrator) {
+  public List<RfidAssignment> findRfidAssignments(boolean administrator, Long staffId) {
     return jdbc.query(
         "SELECT s.id, CONCAT(s.last_name, ', ', s.first_name) AS student_name,"
             + " c.class_code, s.rfid_uid"
@@ -117,7 +112,7 @@ public class StudentRepository {
 
   /** Lädt die Daten eines vorhandenen Schülers ohne Kartenkennung */
   public StudentView findById(Long studentId) {
-    return jdbc.query(STUDENT_COLUMNS + " WHERE id = ?", this::data, studentId).getFirst();
+    return jdbc.query(SELECT_STUDENTS + " WHERE id = ?", this::studentView, studentId).getFirst();
   }
 
   /** Liefert die Klassen-ID des Schülers. Bei lock=true wird sein Datensatz zusätzlich gesperrt */
@@ -131,10 +126,22 @@ public class StudentRepository {
         .findFirst();
   }
 
-  /** Speichert einen neuen Schüler mit Verweis auf die angegebene Klasse */
-  public void insert(Student student, Long classId) {
-    student.setSchoolClass(entityManager.getReference(SchoolClass.class, classId));
-    entityManager.persist(student);
+  /**
+   * Legt einen Schüler in der angegebenen Klasse an und liefert dessen erzeugte ID. Die
+   * Fehlminutenkonten beginnen über die Vorgabe der Datenbank bei 0
+   */
+  public Long insert(Long classId, String firstName, String lastName, LocalDate birthDate) {
+    return new SimpleJdbcInsert(jdbc)
+        .withTableName("student")
+        .usingColumns("school_class_id", "first_name", "last_name", "birth_date")
+        .usingGeneratedKeyColumns("id")
+        .executeAndReturnKey(
+            Map.of(
+                "school_class_id", classId,
+                "first_name", firstName,
+                "last_name", lastName,
+                "birth_date", birthDate))
+        .longValue();
   }
 
   /** Ändert Namen und Geburtsdatum des Schülers */
@@ -163,7 +170,7 @@ public class StudentRepository {
   }
 
   /** Liest Stammdaten, Klassen-ID und beide Fehlminutenkonten aus dem SQL-Abfrageergebnis */
-  private StudentView data(ResultSet row, int index) throws SQLException {
+  private StudentView studentView(ResultSet row, int index) throws SQLException {
     return new StudentView(
         row.getLong("id"),
         row.getString("first_name"),
@@ -179,6 +186,22 @@ public class StudentRepository {
         row.getInt("unexcused_partial"),
         row.getInt("excused_partial"));
   }
+
+  /** Enthält sichtbare Schülerstammdaten, Klasse, Minutenkonten und Zeugniswerte */
+  public record StudentView(
+      Long id,
+      String firstName,
+      String lastName,
+      LocalDate birthDate,
+      Long classId,
+      int unexcusedMinutes,
+      int excusedMinutes,
+      int unexcusedDays,
+      int excusedDays,
+      int unexcusedHours,
+      int excusedHours,
+      int unexcusedPartialMinutes,
+      int excusedPartialMinutes) {}
 
   /** Enthält die Schülerdaten für die Zuordnung zur Tagesanwesenheit */
   public record AttendanceStudent(

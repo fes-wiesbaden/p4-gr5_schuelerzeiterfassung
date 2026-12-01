@@ -1,12 +1,5 @@
-import {
-  apiErrorMessage,
-  deleteResource,
-  getJson,
-  loadData,
-  postJson,
-  putJson,
-  readProblem
-} from '@/api/client'
+import { formatTime } from '@/dateTime'
+import { deleteResource, expectOk, loadData, postJson, putJson } from './client'
 
 export type Weekday =
   'MONTAG' | 'DIENSTAG' | 'MITTWOCH' | 'DONNERSTAG' | 'FREITAG'
@@ -19,7 +12,7 @@ export const WEEKDAYS: { value: Weekday; label: string }[] = [
   { value: 'FREITAG', label: 'Freitag' }
 ]
 
-interface SlotInput {
+export interface SlotInput {
   weekday: Weekday
   startsAt: string
   endsAt: string
@@ -82,26 +75,8 @@ export interface PlanningOverview {
   teachers?: { id: number; name: string }[]
 }
 
-// Hinweistext zu einem Fehlercode aus der gemeinsamen Tabelle
-export function errorMessage(code: string | undefined): string {
-  return apiErrorMessage(
-    code,
-    'Die Aktion ist fehlgeschlagen. Bitte erneut versuchen.',
-    { NOT_FOUND: 'Der Datensatz wurde nicht gefunden.' }
-  )
-}
-
-// Wirft bei einer fehlgeschlagenen Antwort einen Fehler mit deutschem Hinweistext
-export async function expectOk(response: Response): Promise<Response> {
-  if (response.ok) return response
-  throw new Error(errorMessage((await readProblem(response)).code))
-}
-
-export async function loadOverview(
-  signal?: AbortSignal
-): Promise<PlanningOverview> {
-  const response = await expectOk(await getJson('/api/planning', signal))
-  return (await response.json()) as PlanningOverview
+export function loadOverview(signal?: AbortSignal) {
+  return loadData<PlanningOverview>('/api/planning', signal)
 }
 
 async function createdId(response: Response): Promise<number> {
@@ -203,8 +178,11 @@ export async function resetAccounts(
   return ((await response.json()) as { resetCount: number }).resetCount
 }
 
-export function formatTime(time: string): string {
-  return time.length === 8 && time.endsWith(':00') ? time.slice(0, 5) : time
+// Erfolgsmeldung zu resetAccounts für Planung und Klassenlotse
+export function accountsResetText(count: number): string {
+  return count === 1
+    ? '1 Fehlzeitenkonto zurückgesetzt.'
+    : `${count} Fehlzeitenkonten zurückgesetzt.`
 }
 
 export interface ScheduledLesson {
@@ -215,6 +193,11 @@ export interface ScheduledLesson {
   teacherName?: string | null
   // Für dieses Datum als Ausfall eingetragen
   cancelled?: boolean
+}
+
+// Fallen alle Stunden aus? Ohne Stunden gibt es nichts zurückzunehmen
+export function allCancelled(lessons: ScheduledLesson[]): boolean {
+  return lessons.length > 0 && lessons.every((lesson) => lesson.cancelled)
 }
 
 export interface ClassWeekDay {
@@ -228,8 +211,8 @@ export interface TeachingBlock {
   endsOn: string
 }
 
+// Das Schuljahr berechnet die Ansicht selbst aus der angezeigten Woche
 export interface ClassSchedule {
-  schoolYear: number
   blocks: TeachingBlock[]
 }
 
@@ -240,8 +223,7 @@ export function loadClassSchedule(classId: number, signal?: AbortSignal) {
   )
 }
 
-// Trägt Unterrichtsausfall für ein Datum ein. Ohne Uhrzeit gilt er für alle
-// Unterrichtszeiten des Tages
+// Schüler mit händischen Fehlminuten an einem Tag mit neuem Ausfall
 export interface ManualAbsenceHint {
   studentId: number
   firstName: string
@@ -250,6 +232,9 @@ export interface ManualAbsenceHint {
   minutes: number
 }
 
+// Trägt Unterrichtsausfall für ein Datum ein. Ohne Uhrzeit gilt er für alle
+// Unterrichtszeiten des Tages. Die Antwort nennt Schüler mit händischen
+// Fehlminuten, damit die Lehrkraft prüfen kann, ob sie zur ausgefallenen Zeit gehören
 export async function cancelLessons(
   classId: number,
   date: string,
@@ -261,8 +246,6 @@ export async function cancelLessons(
       startsAt: startsAt ? formatTime(startsAt) : null
     })
   )
-  // Schüler mit händischen Fehlminuten an diesem Tag, damit die Lehrkraft
-  // prüfen kann, ob sie zur ausgefallenen Zeit gehören
   return (
     ((await response.json()) as { manualAbsences?: ManualAbsenceHint[] })
       .manualAbsences ?? []

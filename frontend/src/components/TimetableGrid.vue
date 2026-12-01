@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import Button from 'primevue/button'
+
 import {
   WEEKDAYS,
-  formatTime,
+  allCancelled,
   type ScheduledLesson,
   type Slot,
   type TimetablePeriod
 } from '@/api/planning'
-import { formatDate } from '@/dateTime'
-import { todayInBerlin } from '@/api/attendance'
+import { formatDate, formatTime, todayInBerlin } from '@/dateTime'
 
 type Entry = ScheduledLesson & { slot?: Slot }
 
@@ -50,10 +50,12 @@ function toggleLesson(index: number, lesson: Entry) {
   if (date) emit('toggleLesson', date, lesson)
 }
 
-function allCancelled(lessons: Entry[]) {
-  return lessons.length > 0 && lessons.every((lesson) => lesson.cancelled)
+function dayToggleLabel(lessons: Entry[]) {
+  return allCancelled(lessons) ? 'Ausfall zurücknehmen' : 'Ganzer Tag fällt aus'
 }
-// shortcut: „heute“ gilt ab dem Laden; über Mitternacht offene Seiten markieren den Vortag bis zum Neuladen
+
+// Vereinfachung: „heute“ gilt ab dem Laden; über Mitternacht offene Seiten
+// markieren den Vortag bis zum Neuladen
 const today = todayInBerlin()
 const mobile = ref(false)
 const selectedDay = ref(0)
@@ -107,7 +109,7 @@ function clockLabel(seconds: number) {
   )
 }
 
-// Ohne hinterlegte Stundentafel ergibt sich das Raster aus den Unterrichtszeiten.
+// Ohne hinterlegte Stundentafel ergibt sich das Raster aus den Unterrichtszeiten
 const rows = computed(() => {
   const periods = (props.periods ?? []).map((period) => ({
     number: period.number,
@@ -225,14 +227,11 @@ const rows = computed(() => {
                 v-if="cancellable && day.date && day.lessons.length"
                 type="button"
                 class="week-grid__day-toggle"
+                :aria-label="`${dayToggleLabel(day.lessons)}: ${WEEKDAYS[day.index]?.label}`"
                 :disabled="busy"
                 @click="emit('toggleDay', day.date, !allCancelled(day.lessons))"
               >
-                {{
-                  allCancelled(day.lessons)
-                    ? 'Ausfall zurücknehmen'
-                    : 'Ganzer Tag fällt aus'
-                }}
+                {{ dayToggleLabel(day.lessons) }}
               </button>
             </th>
           </tr>
@@ -492,7 +491,7 @@ td {
   width: fit-content;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #a3323c;
+  background: var(--danger-strong);
   color: #fff;
   font-size: 0.7rem;
   font-weight: 700;

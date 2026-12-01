@@ -1,11 +1,11 @@
-// Liest das CSRF-Token aus XSRF-TOKEN. Schreibende Anfragen senden es im Header
-// X-XSRF-TOKEN zurück, damit Spring Security die Anfrage prüfen kann
+// Liest das CSRF-Token aus dem Cookie XSRF-TOKEN. Schreibende Anfragen senden
+// es im Header X-XSRF-TOKEN zurück, damit Spring Security die Anfrage prüfen kann
 function readCsrfToken(): string {
+  const prefix = 'XSRF-TOKEN='
   const cookie = document.cookie
     .split('; ')
-    .find((eintrag) => eintrag.startsWith('XSRF-TOKEN='))
-
-  return cookie ? decodeURIComponent(cookie.split('=')[1]) : ''
+    .find((entry) => entry.startsWith(prefix))
+  return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : ''
 }
 
 let handleUnauthorized: () => Promise<void> = async () => {}
@@ -24,10 +24,11 @@ async function request(url: string, options: RequestInit): Promise<Response> {
   return response
 }
 
-function sendJson(
+// Schreibende Anfrage mit CSRF-Header und, falls angegeben, JSON-Inhalt
+function send(
   url: string,
-  method: 'POST' | 'PUT',
-  body: unknown,
+  method: 'POST' | 'PUT' | 'DELETE',
+  body?: unknown,
   signal?: AbortSignal
 ): Promise<Response> {
   return request(url, {
@@ -37,7 +38,7 @@ function sendJson(
       'Content-Type': 'application/json',
       'X-XSRF-TOKEN': readCsrfToken()
     },
-    body: JSON.stringify(body)
+    body: body === undefined ? undefined : JSON.stringify(body)
   })
 }
 
@@ -46,7 +47,7 @@ export function postJson(
   body: unknown,
   signal?: AbortSignal
 ): Promise<Response> {
-  return sendJson(url, 'POST', body, signal)
+  return send(url, 'POST', body, signal)
 }
 
 // Sendet Formulardaten mit Dateien. Den Content-Type samt Trennzeichen setzt
@@ -65,14 +66,11 @@ export function postForm(
 }
 
 export function putJson(url: string, body: unknown): Promise<Response> {
-  return sendJson(url, 'PUT', body)
+  return send(url, 'PUT', body)
 }
 
 export function deleteResource(url: string): Promise<Response> {
-  return request(url, {
-    method: 'DELETE',
-    headers: { 'X-XSRF-TOKEN': readCsrfToken() }
-  })
+  return send(url, 'DELETE')
 }
 
 export function getJson(url: string, signal?: AbortSignal): Promise<Response> {
@@ -96,26 +94,33 @@ export const API_ERRORS: Record<string, string> = {
     'Für diesen Schüler gibt es bereits Anwesenheitsdaten. Er lässt sich deshalb nicht löschen.',
   BIRTH_DATE_IN_FUTURE: 'Das Geburtsdatum darf nicht in der Zukunft liegen.',
   INVALID_STUDENT:
-    'Vorname, Nachname und ein gültiges Geburtsdatum sind erforderlich.',
-  INVALID_CLASS: 'Das Klassenkürzel fehlt oder ist zu lang.',
+    'Vorname, Nachname und ein Geburtsdatum sind erforderlich. Die Person muss mindestens zehn Jahre alt und nach 1899 geboren sein.',
+  INVALID_CLASS:
+    'Die Angaben zur Klasse passen nicht: Prüfe das Klassenkürzel (höchstens 30 Zeichen) und die Auswahlfelder.',
   INVALID_TEACHER_PASSWORD:
-    'Das Passwort erfüllt die Anforderungen nicht. Wähle ein längeres Passwort.',
+    'Das Passwort braucht mindestens 8 Zeichen, darf nicht nur aus Leerzeichen bestehen und höchstens 72 Zeichen lang sein (Umlaute zählen doppelt).',
   RFID_UID_ALREADY_ASSIGNED:
     'Diese Kartenkennung ist bereits einer anderen Person zugeordnet.',
   INVALID_RFID_UID:
     'Die Kartenkennung muss aus 8, 14 oder 20 Hexzeichen bestehen.',
-  MASTER_DATA_CONFLICT:
-    'Der Eintrag ist bereits vorhanden oder wird noch verwendet.',
   // Anwesenheit und Fehlzeiten
   ATTENDANCE_DAY_LOCKED_OR_UNPLANNED:
     'Für diesen Tag ist keine Änderung möglich: kein Unterricht geplant oder Tag bereits abgeschlossen.',
   ATTENDANCE_ALREADY_PRESENT:
     'Für diesen Tag wurde bereits Anwesenheit per Karte erfasst. „Abwesend“ ist dann nicht möglich – trage stattdessen Fehlminuten im Schülerprofil ein.',
+  RESET_DAY_LOCKED:
+    'Für einen bereits zurückgesetzten Tag liegt eine spätere Buchung vor. Lass die Abrechnung bitte prüfen.',
   ATTENDANCE_BOOKING_CHANGED:
     'Diese Buchung wurde bereits mit anderen Minuten gespeichert. Prüfe den Tag im Schülerprofil.',
   INVALID_ATTENDANCE_DATE:
     'Für dieses Datum ist die Änderung nicht möglich. Prüfe das Datum.',
   INVALID_ATTENDANCE_STATUS: 'Dieser Status ist hier nicht möglich.',
+  INVALID_PLANNED_ATTENDANCE_DATE:
+    'Vormerken lässt sich nur ein künftiger Zeitraum bis zum Ende der übernächsten Woche.',
+  INVALID_PLANNED_ATTENDANCE_STATUS:
+    'Vormerken lassen sich nur „Entschuldigt“ und „Betrieblich entschuldigt“.',
+  INVALID_PLANNED_ATTENDANCE_TIME:
+    'In diesem Zeitraum ist kein Unterricht geplant.',
   INVALID_STATUS_TIME:
     'Die Uhrzeit passt nicht: Korrekturen gelten nur am gewählten Tag bis jetzt, künftige Zeiträume werden vorgemerkt – beides zusammen geht nicht in einem Schritt.',
   OVERLAPPING_PLANNED_ATTENDANCE_STATUS:
@@ -142,7 +147,7 @@ export const API_ERRORS: Record<string, string> = {
   TIMETABLE_REUSE_NOT_ALLOWED:
     'Eine andere Klasse nutzt denselben Stundenplan in einem überschneidenden Block.',
   INVALID_BLOCK_PLAN:
-    'Bitte Namen angeben; der Beginn darf nicht nach dem Ende liegen.',
+    'Gib einen Namen an; der Beginn darf nicht nach dem Ende liegen.',
   INVALID_BLOCK_ASSIGNMENT:
     'Der Block muss innerhalb des Blockplans liegen; der Beginn darf nicht nach dem Ende liegen.',
   OVERLAPPING_BLOCK_ASSIGNMENT:
@@ -151,7 +156,7 @@ export const API_ERRORS: Record<string, string> = {
     'Der Block gehört nicht zum aktuellen Blockplan der Klasse.',
   BLOCK_ALREADY_ASSIGNED: 'Die Klasse ist diesem Block bereits zugeordnet.',
   CLASS_PLAN_CHANGED:
-    'Der Blockplan der Klasse wurde inzwischen geändert. Bitte die Seite neu laden.',
+    'Der Blockplan der Klasse wurde inzwischen geändert. Lade die Seite neu.',
   CURRENT_PLAN_NOT_FINISHED:
     'Der aktuelle Blockplan oder einer seiner Blöcke ist noch nicht beendet.',
   NEXT_PLAN_OVERLAPS_CURRENT_PLAN:
@@ -163,11 +168,18 @@ export const API_ERRORS: Record<string, string> = {
   CLASS_NOT_FULLY_ACCOUNTED:
     'Es sind noch nicht alle Tage der Klasse abgerechnet.',
   CONCURRENT_PLANNING_CHANGE:
-    'Die Planung wurde gleichzeitig geändert. Bitte die Seite neu laden und erneut versuchen.',
+    'Die Planung wurde gleichzeitig geändert. Lade die Seite neu und versuch es erneut.',
   INVALID_LESSON_CANCELLATION:
     'An diesem Tag gibt es zu dieser Uhrzeit keinen Unterricht, der ausfallen könnte.',
   INVALID_TIMETABLE_VALID_FROM:
     'Der Zeitraum passt nicht: Der Plan kann frühestens ab morgen gelten und das Ende darf nicht vor dem Beginn liegen.',
+  TIMETABLE_DRAFT_SESSION_CHANGED:
+    'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.',
+  // Export
+  NO_ACTIVE_EXPORT_BLOCK:
+    'Mindestens eine ausgewählte Klasse hat heute keinen laufenden Unterrichtsblock.',
+  INVALID_EXPORT_SELECTION:
+    'Die Auswahl passt nicht mehr zur Klassenliste. Lade die Seite neu.',
   // Klassenlotse
   INVALID_ASSISTANT_MESSAGE:
     'Die Nachricht ist leer oder zu lang. Höchstens 750 Zeichen.',
@@ -189,60 +201,96 @@ export async function readProblem(
   return response.json().catch(() => ({}))
 }
 
-// Hinweistext zu einem Fehlercode; `overrides` erlaubt einen Wortlaut je Aufrufstelle
-export function apiErrorMessage(
+// Verständlicher Hinweis zu einer abgelehnten Antwort: zuerst zum Fehlercode
+// des Backends, sonst zum HTTP-Status. `overrides` erlaubt einen Wortlaut je
+// Aufrufstelle
+export function problemText(
   code: string | undefined,
-  fallback: string,
+  status: number,
   overrides: Record<string, string> = {}
 ): string {
-  return (code && (overrides[code] ?? API_ERRORS[code])) || fallback
+  const known = code && (overrides[code] ?? API_ERRORS[code])
+  if (known) return known
+  if (status === 401)
+    return 'Deine Sitzung ist abgelaufen. Melde dich erneut an.'
+  if (status === 403) return 'Dafür fehlt dir die Berechtigung.'
+  if (status === 404)
+    return 'Der Eintrag wurde nicht gefunden. Lade die Seite neu.'
+  if (status === 409)
+    return 'Die Daten haben sich inzwischen geändert. Lade die Seite neu und versuch es erneut.'
+  if (status >= 500)
+    return 'Der Server hat einen Fehler gemeldet. Versuch es in einem Moment erneut.'
+  return 'Die Eingaben sind unvollständig oder ungültig. Prüfe die Felder.'
+}
+
+// Abgelehnte Anfrage mit verständlichem Hinweis und HTTP-Status
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number
+  ) {
+    super(message)
+  }
+}
+
+// Gibt eine erfolgreiche Antwort zurück; eine abgelehnte wirft einen ApiError
+export async function expectOk(
+  response: Response,
+  overrides?: Record<string, string>
+): Promise<Response> {
+  if (response.ok) return response
+  const { code } = await readProblem(response)
+  throw new ApiError(
+    problemText(code, response.status, overrides),
+    response.status
+  )
+}
+
+// So kommen Fehler in die Oberfläche:
+// - Abgelehnte Antworten (HTTP-Status ab 400) werden über expectOk zu einem
+//   ApiError mit deutschem Text. changeData nutzt das für alle Änderungen, deren
+//   Antwort nur `changed` enthält. Wer mehr aus der Antwort braucht (neue
+//   Kennung in der Planung, CSV-Datei, Vorschau im Klassenlotsen), ruft expectOk
+//   selbst auf und liest danach die Antwort. Nur der Stundenplanimport liest den
+//   Fehler selbst, weil er zusätzlich die fehlerhafte Zeile (`slotIndex`) braucht.
+// - Verbindungsfehler und andere Ausnahmen fängt die Aufrufstelle ab und zeigt
+//   sie mit errorText und ihrem eigenen Text an.
+// - Ladefehler zeigen die Ansichten meist mit einem festen Text wie „Klassen
+//   konnten nicht geladen werden.“
+
+// Text für einen abgefangenen Fehler. Eigene Fehler tragen bereits einen
+// deutschen Hinweis; Fehler des Browsers wie eine fehlende Verbindung
+// (TypeError) oder eine unlesbare Antwort (SyntaxError) erhalten den Text der
+// Aufrufstelle statt einer englischen Meldung
+export function errorText(failure: unknown, fallback: string): string {
+  if (failure instanceof TypeError || failure instanceof SyntaxError)
+    return fallback
+  return failure instanceof Error ? failure.message : fallback
 }
 
 // Schreibt Daten und liefert die Antwort des Backends, etwa `{ changed }`.
-// Abgelehnte Änderungen werfen einen Fehler mit verständlichem Hinweis
+// Abgelehnte Änderungen werfen einen ApiError
 export async function changeData(
   url: string,
   method: 'POST' | 'PUT' | 'DELETE',
   body?: unknown
 ): Promise<{ changed?: boolean } | null> {
-  const response = await request(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-XSRF-TOKEN': readCsrfToken()
-    },
-    body: JSON.stringify(body)
+  // Räume und Lehrkräfte melden Dubletten und noch verwendete Einträge mit
+  // demselben Code; welcher Fall vorliegt, ergibt sich aus der Aktion
+  const conflict =
+    method === 'DELETE'
+      ? 'Löschen nicht möglich: Der Eintrag wird noch verwendet.'
+      : 'Speichern nicht möglich: Ein Eintrag mit diesen Angaben ist bereits vorhanden.'
+  const response = await expectOk(await send(url, method, body), {
+    MASTER_DATA_CONFLICT: conflict
   })
-  if (response.ok)
-    return response.status === 204 ? null : response.json().catch(() => null)
-  const problem = await readProblem(response)
-  const known = problem.code && API_ERRORS[problem.code]
-  if (known) throw new Error(known)
-  if (response.status === 409) {
-    throw new Error(
-      method === 'DELETE'
-        ? 'Löschen nicht möglich: Der Eintrag wird noch verwendet, etwa in der Anwesenheitshistorie.'
-        : 'Speichern nicht möglich: Ein Eintrag mit diesen Angaben ist bereits vorhanden.'
-    )
-  }
-  if (response.status === 403)
-    throw new Error('Dafür fehlt dir die Berechtigung.')
-  if (response.status === 404)
-    throw new Error('Der Eintrag wurde nicht gefunden. Lade die Liste neu.')
-  if (response.status >= 500)
-    throw new Error(
-      'Der Server hat einen Fehler gemeldet. Versuch es in einem Moment erneut.'
-    )
-  throw new Error(
-    'Die Eingaben sind unvollständig oder ungültig. Prüfe die Felder.'
-  )
+  return response.status === 204 ? null : response.json().catch(() => null)
 }
 
+// Liest Daten; eine abgelehnte Antwort wirft wie beim Schreiben einen ApiError
 export async function loadData<T>(
   url: string,
   signal?: AbortSignal
 ): Promise<T> {
-  const response = await getJson(url, signal)
-  if (!response.ok) throw new Error('Daten konnten nicht geladen werden.')
-  return response.json()
+  return (await expectOk(await getJson(url, signal))).json()
 }

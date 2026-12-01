@@ -12,7 +12,11 @@ import org.springframework.http.MediaType;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-/** Prüft den nginx-Nachweis und erfasst die Eingangszeit vor dem Lesen des Scanauftrags */
+/**
+ * Prüft den nginx-Nachweis und erfasst die Eingangszeit vor dem Lesen des Scanauftrags. Ohne
+ * gültigen Nachweis antwortet er wie ScanApiErrors mit TERMINAL_NOT_VERIFIED, damit das Terminal
+ * den Scan bei einem Konfigurationsfehler behält
+ */
 final class TerminalScanFilter extends OncePerRequestFilter {
   private final TerminalProxyAuthentication proxy;
 
@@ -37,7 +41,7 @@ final class TerminalScanFilter extends OncePerRequestFilter {
     } catch (AccessDeniedException denied) {
       response.setStatus(HttpServletResponse.SC_FORBIDDEN);
       response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-      mapper.writeValue(response.getOutputStream(), Map.of("code", "SCAN_REJECTED"));
+      mapper.writeValue(response.getOutputStream(), Map.of("code", "TERMINAL_NOT_VERIFIED"));
       return;
     }
     request.setAttribute("verifiedTerminalSubject", subject);

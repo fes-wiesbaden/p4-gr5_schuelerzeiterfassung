@@ -3,10 +3,10 @@ package de.feswiesbaden.attendance.service;
 import de.feswiesbaden.attendance.repository.StudentRepository;
 import de.feswiesbaden.attendance.repository.StudentRepository.RfidAssignment;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,30 +25,28 @@ public class RfidUidService {
   }
 
   /**
-   * Liefert Lehrkräften die RFID-Kartenzuordnungen der Schüler ihrer zugänglichen Klassen. Es gilt
-   * dieselbe Sichtbarkeit wie bei der Schülerliste
+   * Liefert die RFID-Kartenzuordnungen der Schüler. Es gilt dieselbe Sichtbarkeit wie bei der
+   * Schülerliste: Die Verwaltung sieht alle Klassen, Lehrkräfte nur ihre zugänglichen
    */
   @Transactional(readOnly = true)
-  public List<RfidAssignment> listForTeacher() {
+  public List<RfidAssignment> list() {
     var actor = authorization.currentStaff();
-    if (actor.administrator()) {
-      throw new AccessDeniedException("TEACHER_REQUIRED");
-    }
-    return students.findRfidAssignments(actor.id(), false);
+    return students.findRfidAssignments(actor.administrator(), actor.id());
   }
 
   /**
-   * Verlangt Administratorrechte und eine UID aus 8, 14 oder 20 Hexzeichen in Großschreibung.
-   * Ordnet die Kennung dem Schüler zu. Gehört sie bereits einem anderen Schüler, wird die Zuordnung
+   * Verlangt Administratorrechte und eine UID aus 8, 14 oder 20 Hexzeichen. Sie wird ohne Ränder in
+   * Großschreibung gespeichert. Gehört sie bereits einem anderen Schüler, wird die Zuordnung
    * abgelehnt
    */
   @Transactional
   public void assign(Long studentId, String uid) {
     authorization.requireAdministrator();
-    if (uid == null || !UID.matcher(uid).matches()) {
+    String normalized = uid == null ? null : uid.strip().toUpperCase(Locale.ROOT);
+    if (normalized == null || !UID.matcher(normalized).matches()) {
       throw new IllegalArgumentException("INVALID_RFID_UID");
     }
-    update(studentId, uid);
+    update(studentId, normalized);
   }
 
   /** Entfernt die Kartenzuordnung nach Prüfung der Administratorrechte */

@@ -4,7 +4,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
-import de.feswiesbaden.attendance.controller.AttendanceAccountingController;
+import de.feswiesbaden.attendance.api.ScanController;
 import java.lang.reflect.Type;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -25,7 +25,6 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,37 +39,25 @@ import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpInputMessage;
 import org.springframework.http.converter.HttpMessageConverter;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.RequestBodyAdviceAdapter;
+import org.testcontainers.Testcontainers;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.MySQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.MountableFile;
 
 /** Prüft Terminalidentität und Scan-Zustellung über den produktiven Pfad (Issues #24 und #26) */
-@SpringBootTest(
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = {
-      "attendance.terminal.proxy-token=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "attendance.retention.scheduling.enabled=false",
-      "attendance.accounting.scheduling.enabled=false"
-    })
-@Testcontainers
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @Sql("/fixtures/attendance.sql")
 @Import(TerminalScanIntegrationTest.ScanBodyClock.class)
 @ExtendWith(OutputCaptureExtension.class)
-class TerminalScanIntegrationTest {
+class TerminalScanIntegrationTest extends IntegrationTestBase {
   private static final int TERMINAL_NUMBER = 23102003;
 
   private static final String SCAN_TIME = "2026-09-14T06:00:00Z";
@@ -79,18 +66,14 @@ class TerminalScanIntegrationTest {
 
   private static final String REJECTED = "{\"code\":\"SCAN_REJECTED\"}";
 
+  private static final String NOT_VERIFIED = "{\"code\":\"TERMINAL_NOT_VERIFIED\"}";
+
   private static final String INVALID_UID =
       "ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF1234567890ABCDEF";
-
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
 
   @TempDir static Path certificates;
 
   @LocalServerPort int port;
-
-  @Autowired JdbcTemplate jdbc;
-
-  @MockitoBean Clock clock;
 
   @Autowired ScanBodyClock scanBodyClock;
 
@@ -136,7 +119,7 @@ class TerminalScanIntegrationTest {
         .withFailMessage(() -> readLog("wrong-client.log"))
         .isZero();
 
-    org.testcontainers.Testcontainers.exposeHostPorts(port);
+    Testcontainers.exposeHostPorts(port);
     String config =
         Files.readString(Path.of("../infra/nginx/development.conf"))
             .replace("host.docker.internal:8080", "host.testcontainers.internal:" + port);
@@ -170,7 +153,7 @@ class TerminalScanIntegrationTest {
   /** Setzt den Scanbestand und bereitet einen Schüler ohne bisherige Tagesbuchung vor */
   @BeforeEach
   void prepareScan() {
-    when(clock.instant()).thenReturn(Instant.parse(RECEIPT_TIME));
+    setTime(RECEIPT_TIME);
     jdbc.update("INSERT INTO room (id, room_number) VALUES (3, 'TEST-R03')");
     jdbc.update("UPDATE terminal SET room_id = 3 WHERE terminal_id = 9001");
     jdbc.update("INSERT INTO terminal (terminal_id, room_id) VALUES (?, 1)", TERMINAL_NUMBER);
@@ -178,30 +161,6 @@ class TerminalScanIntegrationTest {
     jdbc.update("DELETE FROM attendance_audit WHERE student_id = 1");
     jdbc.update("DELETE FROM attendance WHERE student_id = 1");
     jdbc.update("UPDATE student SET unexcused_minutes_account = 0 WHERE id = 1");
-  }
-
-  /** Entfernt die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
-  @AfterEach
-  void cleanup() {
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
   }
 
   /** Prüft, dass nginx Anfragen ohne Clientzertifikat ablehnt */
@@ -256,7 +215,10 @@ class TerminalScanIntegrationTest {
     }
   }
 
-  /** Prüft die Bindung der gemeldeten Terminal-ID an das Zertifikat */
+  /**
+   * Prüft die Bindung der gemeldeten Terminal-ID an das Zertifikat. Die falsche Nummer steht im
+   * Scan selbst, darum lehnt das Backend ihn endgültig ab
+   */
   @Test
   void rejectsMismatchedIdentityThroughNginx() throws Exception {
     var response = send(terminal, proxyRequest(scanBody(UUID.randomUUID(), 9002, SCAN_TIME)));
@@ -265,11 +227,16 @@ class TerminalScanIntegrationTest {
     assertThat(rawCount()).isZero();
   }
 
-  /** Prüft die persistierte Terminalzuordnung auch bei gültigem Clientzertifikat */
+  /**
+   * Prüft die gespeicherte Terminalzuordnung auch bei gültigem Clientzertifikat. Ohne SCAN_REJECTED
+   * behält das Terminal den Scan, bis die Verwaltung das Terminal eingetragen hat
+   */
   @Test
   void rejectsUnknownTerminalDespiteValidCertificate() throws Exception {
     jdbc.update("DELETE FROM terminal WHERE terminal_id = ?", TERMINAL_NUMBER);
-    assertThat(send(terminal, scanRequest(UUID.randomUUID())).statusCode()).isEqualTo(403);
+    var response = send(terminal, scanRequest(UUID.randomUUID()));
+    assertThat(response.statusCode()).isEqualTo(403);
+    assertThat(response.body()).isEqualTo(NOT_VERIFIED);
     assertThat(rawCount()).isZero();
   }
 
@@ -288,7 +255,7 @@ class TerminalScanIntegrationTest {
     assertThat(send(terminal, scanRequest(UUID.randomUUID())).statusCode()).isEqualTo(204);
     assertThat(rawCount()).isEqualTo(2);
     assertThat(output.getAll())
-        .contains("to [RawScanDTO[scanId=", "Setting SQL statement parameter value")
+        .contains("to [ScanRequest[scanId=", "Setting SQL statement parameter value")
         .doesNotContain("TEST-UID-001");
   }
 
@@ -383,55 +350,42 @@ class TerminalScanIntegrationTest {
         .isEqualTo("2026-09-14T08:45:00");
   }
 
-  /** Prüft, dass ein bei Eingang zukünftiger Zeitpunkt auch nach Zeitfortschritt abgelehnt wird */
+  /**
+   * Prüft die Toleranz für eine vorgehende Terminaluhr. Mehr als eine Minute nach dem Eingang wird
+   * der Scan abgelehnt. Eine Sekunde danach zählt er zur Eingangszeit, auch wenn die Uhr während
+   * der Verarbeitung weiterläuft
+   */
   @Test
-  void rejectsCaptureAfterReceiptEvenIfTheClockMovesDuringProcessing() throws Exception {
-    when(clock.instant()).thenReturn(Instant.parse(SCAN_TIME));
+  void booksSlightlyEarlyTerminalClocksAtReceiptAndRejectsLargerDeviations() throws Exception {
+    setTime(SCAN_TIME);
+    var tooEarly =
+        send(
+            terminal,
+            proxyRequest(scanBody(UUID.randomUUID(), TERMINAL_NUMBER, "2026-09-14T06:01:01Z")));
+    assertThat(tooEarly.statusCode()).isEqualTo(400);
+    assertThat(tooEarly.body()).isEqualTo(REJECTED);
+    assertNoBooking();
+
     var processingTime = Instant.parse("2026-09-14T06:00:02Z");
     scanBodyClock.nextBodyRead.set(processingTime);
     var response =
         send(
             terminal,
             proxyRequest(scanBody(UUID.randomUUID(), TERMINAL_NUMBER, "2026-09-14T06:00:01Z")));
-    assertThat(response.statusCode()).isEqualTo(400);
-    assertThat(response.body()).isEqualTo(REJECTED);
+    assertThat(response.statusCode()).isEqualTo(204);
     assertThat(clock.instant()).isEqualTo(processingTime);
-    assertThat(rawCount()).isOne();
-    assertThat(jdbc.queryForObject("SELECT created_at FROM raw_scan", LocalDateTime.class))
+    assertThat(rawCount()).isEqualTo(2);
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT occurred_at FROM attendance_audit WHERE student_id = 1 AND event_type = 'SCAN'",
+                LocalDateTime.class))
         .isEqualTo("2026-09-14T06:00:00");
-    assertNoBooking();
-  }
-
-  /** Lässt die Testuhr beim Einlesen des nächsten Scanauftrags vorrücken */
-  @TestComponent
-  @ControllerAdvice(assignableTypes = AttendanceAccountingController.class)
-  static class ScanBodyClock extends RequestBodyAdviceAdapter {
-    private final Clock clock;
-
-    private final AtomicReference<Instant> nextBodyRead = new AtomicReference<>();
-
-    ScanBodyClock(Clock clock) {
-      this.clock = clock;
-    }
-
-    @Override
-    public boolean supports(
-        MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
-      return true;
-    }
-
-    @Override
-    public HttpInputMessage beforeBodyRead(
-        HttpInputMessage input,
-        MethodParameter parameter,
-        Type type,
-        Class<? extends HttpMessageConverter<?>> converter) {
-      var nextTime = nextBodyRead.getAndSet(null);
-      if (nextTime != null) {
-        when(clock.instant()).thenReturn(nextTime);
-      }
-      return input;
-    }
+    // Der Rohscan behält die vom Terminal gemeldete Zeit
+    assertThat(
+            jdbc.queryForList(
+                "SELECT scanned_at FROM raw_scan ORDER BY scanned_at", LocalDateTime.class))
+        .containsExactly(
+            LocalDateTime.parse("2026-09-14T06:00:01"), LocalDateTime.parse("2026-09-14T06:01:01"));
   }
 
   /** Prüft eine endgültige, gleichlautende Antwort für fachliche Ablehnungen */
@@ -570,5 +524,37 @@ class TerminalScanIntegrationTest {
     SSLContext tls = SSLContext.getInstance("TLS");
     tls.init(keys == null ? null : keys.getKeyManagers(), trust.getTrustManagers(), null);
     return HttpClient.newBuilder().sslContext(tls).connectTimeout(Duration.ofSeconds(10)).build();
+  }
+
+  /** Lässt die Testuhr beim Einlesen des nächsten Scanauftrags vorrücken */
+  @TestComponent
+  @ControllerAdvice(assignableTypes = ScanController.class)
+  static class ScanBodyClock extends RequestBodyAdviceAdapter {
+    private final Clock clock;
+
+    private final AtomicReference<Instant> nextBodyRead = new AtomicReference<>();
+
+    ScanBodyClock(Clock clock) {
+      this.clock = clock;
+    }
+
+    @Override
+    public boolean supports(
+        MethodParameter parameter, Type type, Class<? extends HttpMessageConverter<?>> converter) {
+      return true;
+    }
+
+    @Override
+    public HttpInputMessage beforeBodyRead(
+        HttpInputMessage input,
+        MethodParameter parameter,
+        Type type,
+        Class<? extends HttpMessageConverter<?>> converter) {
+      var nextTime = nextBodyRead.getAndSet(null);
+      if (nextTime != null) {
+        when(clock.instant()).thenReturn(nextTime);
+      }
+      return input;
+    }
   }
 }

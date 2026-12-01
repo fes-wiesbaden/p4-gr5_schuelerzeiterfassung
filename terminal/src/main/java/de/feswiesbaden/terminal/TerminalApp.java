@@ -94,28 +94,18 @@ public final class TerminalApp extends Application {
    * die Warteschlange blockiert. Aktualisiert danach die Zahl offener Scans
    */
   private void onResult(Scan scan, SendResult ergebnis) {
-    switch (ergebnis.status()) {
-      // Bei RETRY endet der Durchlauf am ersten offenen Scan. Auch neuere Scans warten dann
-      case RETRY -> {
-        if (angezeigterScan != null) {
-          angezeigterScan = null;
-          view.showState(ScanState.QUEUED);
-        }
+    if (ergebnis == SendResult.RETRY) {
+      // Der Durchlauf endet am ersten offenen Scan. Auch neuere Scans warten dann
+      if (angezeigterScan != null) {
+        angezeigterScan = null;
+        view.showState(ScanState.QUEUED);
       }
-      case ACCEPTED, ALREADY_RECEIVED -> {
-        if (scan.scanId().equals(angezeigterScan)) {
-          angezeigterScan = null;
-          view.showState(
-              ergebnis.status() == SendResult.Status.ACCEPTED
-                  ? ScanState.SUCCESS
-                  : ScanState.ALREADY_RECEIVED);
-        }
-      }
-      case REJECTED -> {
-        if (scan.scanId().equals(angezeigterScan)) {
-          angezeigterScan = null;
-          view.showError(ergebnis.code());
-        }
+    } else if (scan.scanId().equals(angezeigterScan)) {
+      angezeigterScan = null;
+      switch (ergebnis) {
+        case ACCEPTED -> view.showState(ScanState.SUCCESS);
+        case ALREADY_RECEIVED -> view.showState(ScanState.ALREADY_RECEIVED);
+        case REJECTED -> view.showError("SCAN_REJECTED");
       }
     }
     updateQueueInfo();

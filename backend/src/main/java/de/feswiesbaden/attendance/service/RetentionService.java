@@ -1,20 +1,19 @@
 package de.feswiesbaden.attendance.service;
 
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinToday;
+import static de.feswiesbaden.attendance.config.TimeConfig.utc;
+
 import de.feswiesbaden.attendance.repository.RetentionRepository;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /** Löscht Rohscans und Anwesenheitsdaten nach Ablauf ihrer Aufbewahrungsfrist */
 @Service
 public class RetentionService {
-  private static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
-
   private final RetentionRepository retention;
 
   private final Clock clock;
@@ -27,8 +26,7 @@ public class RetentionService {
   /** Löscht Rohscans, deren Empfang mindestens 14 Tage zurückliegt, und liefert deren Anzahl */
   @Transactional
   public int deleteRawScans() {
-    LocalDateTime cutoff =
-        LocalDateTime.ofInstant(clock.instant().minus(Duration.ofDays(14)), ZoneOffset.UTC);
+    LocalDateTime cutoff = utc(clock.instant().minus(Duration.ofDays(14)));
     return retention.deleteRawScansThrough(cutoff);
   }
 
@@ -39,7 +37,7 @@ public class RetentionService {
    */
   @Transactional
   public int deleteHistory() {
-    LocalDate today = LocalDate.now(clock.withZone(BERLIN));
+    LocalDate today = berlinToday(clock);
     retention.lockDueDeletionDates(today);
     var attendanceIds = retention.findDueAttendanceIds(today);
     int audits = retention.deleteDueAudits(today);

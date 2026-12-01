@@ -8,11 +8,12 @@ server.url=https://127.0.0.1:8444/api/scans
 # Bleiben beide Angaben leer, dient die Konsole zum Testen ohne Kartenleser
 serial.port=
 
+# Baudrate wie BAUD in der Firmware
 serial.baud=115200
 
 # Privater Client-Schlüssel und Clientzertifikat dieser Installation als PKCS12-Datei.
 # nginx prüft das Zertifikat gegen die Terminal-Client-CA. Ohne lesbaren KeyStore
-# und Truststore kann der TLS-Kontext für die Zustellung nicht geladen werden
+# und Truststore startet das Terminal nicht
 client.keystore=../.local/tls/terminal-23102003-client.p12
 client.keystore.password=changeit
 

@@ -1,25 +1,50 @@
 package de.feswiesbaden.attendance.service;
 
-import de.feswiesbaden.attendance.dtos.RawScanDTO;
+import static de.feswiesbaden.attendance.config.TimeConfig.BERLIN;
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinDate;
+import static de.feswiesbaden.attendance.config.TimeConfig.inBerlin;
+import static de.feswiesbaden.attendance.config.TimeConfig.teachingTime;
+import static de.feswiesbaden.attendance.config.TimeConfig.utc;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedExcused;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.bookedUnexcused;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.calculate;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.canMarkAbsent;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.excused;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.fullAbsenceStatus;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.hasOverlappingSlots;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.includePlannedStatuses;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.lessonsOver;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.lessonsStarted;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.manualAbsenceLimit;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.manualAbsenceMinutes;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.manualPresence;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.retracted;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.statusAt;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.wasPresent;
+
+import de.feswiesbaden.attendance.config.TimeConfig;
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
 import de.feswiesbaden.attendance.enums.AuditEventType;
 import de.feswiesbaden.attendance.enums.ScanResult;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Account;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Audit;
-import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Cancellation;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.DayAttendance;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.FullDay;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.ManualAbsence;
+import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.ManualAbsenceEntry;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Period;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.PlannedStatus;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Slot;
 import de.feswiesbaden.attendance.repository.RawScanRepository;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
+import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassData;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassPlan;
-import de.feswiesbaden.attendance.repository.StaffAccessRepository.StaffIdentity;
+import de.feswiesbaden.attendance.repository.StaffRepository.StaffIdentity;
 import de.feswiesbaden.attendance.repository.StudentRepository;
 import de.feswiesbaden.attendance.repository.StudentRepository.AttendanceStudent;
+import de.feswiesbaden.attendance.service.AttendanceCalculation.Contribution;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -30,7 +55,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
@@ -42,7 +66,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,16 +76,18 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Berechnet Fehlminuten aus geplanten Unterrichtszeiten (Slots) und dem zeitlichen Statusverlauf.
- * Scans, Statuskorrekturen und Tagesabschlüsse verwenden denselben Abgleich mit den bereits
- * protokollierten Buchungen, damit Minuten nicht doppelt gebucht werden
+ * Bucht Fehlminuten aus geplanten Unterrichtszeiten (Slots) und dem zeitlichen Statusverlauf.
+ * Scans, Statuskorrekturen, Ausfälle und Tagesabschlüsse verwenden denselben Abgleich mit den
+ * bereits protokollierten Buchungen, damit Minuten nicht doppelt gebucht werden. Die Berechnung
+ * selbst steht in {@link AttendanceCalculation}
  */
 @Service
 public class AttendanceAccountingService {
-  static final ZoneId BERLIN = ZoneId.of("Europe/Berlin");
-
   /** Ab dieser Berliner Uhrzeit zählt ein Scan auch vor Beginn der nächsten Stunde */
   private static final LocalTime EARLIEST_CHECK_IN = LocalTime.of(7, 30);
+
+  /** So weit darf die Terminaluhr vorgehen, ohne dass ein Scan als zukünftig abgelehnt wird */
+  private static final Duration CLOCK_TOLERANCE = Duration.ofMinutes(1);
 
   private static final Logger LOG = LoggerFactory.getLogger(AttendanceAccountingService.class);
 
@@ -111,27 +136,30 @@ public class AttendanceAccountingService {
    * Stunde, in Pausen und während ausgefallener Stunden zählt der Scan ab 07:30 Uhr für die nächste
    * stattfindende Stunde des Tages. Überlappende Slots am Tag des Scans, ein durch eine andere
    * Klasse zur selben Zeit belegter Raum oder eine Blockzuordnung zu einem fremden Plan gelten als
-   * Datenproblem und lehnen den Scan neutral ab
+   * Datenproblem und lehnen den Scan neutral ab. Geht die Terminaluhr um höchstens eine Minute vor,
+   * zählt der Scan zur Eingangszeit
    */
   @Transactional
-  public ScanResult recordScan(String verifiedSubject, RawScanDTO scan, Instant receivedAt) {
+  public ScanResult recordScan(String verifiedSubject, ScanRequest scan, Instant receivedAt) {
     long roomId = terminalIdentity.resolveRoom(verifiedSubject, scan.terminalNumber());
     var capturedAt = scan.capturedAt();
-    var at = LocalDateTime.ofInstant(capturedAt.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
-    var received =
-        LocalDateTime.ofInstant(receivedAt.truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
-    if (!rawScans.insertIfNew(scan.scanId(), scan.rfidUid(), at, received)) {
+    var at = utc(capturedAt.truncatedTo(ChronoUnit.SECONDS));
+    if (!rawScans.insertIfNew(
+        scan.scanId(), scan.rfidUid(), at, utc(receivedAt.truncatedTo(ChronoUnit.SECONDS)))) {
       return ScanResult.DUPLICATE;
     }
-    if (capturedAt.getNano() != 0 || capturedAt.isAfter(receivedAt)) {
+    if (capturedAt.getNano() != 0 || capturedAt.isAfter(receivedAt.plus(CLOCK_TOLERANCE))) {
       return ScanResult.REJECTED;
+    }
+    if (capturedAt.isAfter(receivedAt)) {
+      capturedAt = receivedAt.truncatedTo(ChronoUnit.SECONDS);
+      at = utc(capturedAt);
     }
 
     var studentId = students.findIdByRfidUid(scan.rfidUid()).orElse(null);
     if (studentId == null) {
       return ScanResult.REJECTED;
     }
-    var berlinTime = capturedAt.atZone(BERLIN).toLocalTime();
     Day day;
     try {
       day = lockDay(studentId, berlinDate(at), false);
@@ -144,23 +172,7 @@ public class AttendanceAccountingService {
     if (day == null) {
       return ScanResult.REJECTED;
     }
-    // Läuft gerade eine stattfindende Stunde, zählt der Scan nur in deren Raum. Außerhalb der
-    // Stunden gilt er ab 07:30 Uhr für die nächste stattfindende Stunde und deren Raum
-    var slot =
-        day.slots().stream()
-            .filter(
-                candidate ->
-                    !berlinTime.isBefore(candidate.startsAt())
-                        && berlinTime.isBefore(candidate.endsAt()))
-            .findFirst()
-            .orElseGet(
-                () ->
-                    berlinTime.isBefore(EARLIEST_CHECK_IN)
-                        ? null
-                        : day.slots().stream()
-                            .filter(candidate -> candidate.startsAt().isAfter(berlinTime))
-                            .findFirst()
-                            .orElse(null));
+    var slot = scanSlot(day.slots(), capturedAt.atZone(BERLIN).toLocalTime());
     if (slot == null
         || slot.roomId() != roomId
         || hasOverlappingSlots(day.slots())
@@ -187,6 +199,52 @@ public class AttendanceAccountingService {
   }
 
   /**
+   * Liefert die gerade laufende Stunde. Außerhalb der Stunden gilt ab 07:30 Uhr die nächste
+   * stattfindende Stunde des Tages, sonst keine
+   */
+  private static Slot scanSlot(List<Slot> slots, LocalTime time) {
+    for (var slot : slots) {
+      if (!time.isBefore(slot.startsAt()) && time.isBefore(slot.endsAt())) {
+        return slot;
+      }
+    }
+    if (time.isBefore(EARLIEST_CHECK_IN)) {
+      return null;
+    }
+    for (var slot : slots) {
+      if (slot.startsAt().isAfter(time)) {
+        return slot;
+      }
+    }
+    return null;
+  }
+
+  /** Scanauftrag im JSON-Format des JavaFX-Terminals */
+  public record ScanRequest(
+      @NotNull UUID scanId,
+      @NotBlank @Size(max = 64) String rfidUid,
+      @NotNull Integer terminalNumber,
+      @NotNull Instant capturedAt) {
+    private static final Instant EARLIEST_STORABLE = Instant.parse("1000-01-01T00:00:00Z");
+
+    private static final Instant FIRST_UNSTORABLE = Instant.parse("+10000-01-01T00:00:00Z");
+
+    /** Begrenzt den UTC-Zeitpunkt auf den Wertebereich der Rohscan-Tabelle */
+    public ScanRequest {
+      if (capturedAt != null
+          && (capturedAt.isBefore(EARLIEST_STORABLE) || !capturedAt.isBefore(FIRST_UNSTORABLE))) {
+        throw new IllegalArgumentException("SCAN_REJECTED");
+      }
+    }
+
+    /** Hält die UID aus technischen Logs heraus und erhält die Scan-ID zur Zuordnung */
+    @Override
+    public String toString() {
+      return "ScanRequest[scanId=" + scanId + "]";
+    }
+  }
+
+  /**
    * Korrigiert einen Status ab dem angegebenen Zeitpunkt im Berliner Kalendertag. Spätere
    * Statusereignisse bleiben wirksam. Prüft Klassenrechte, Tageszugehörigkeit und eine nicht
    * zukünftige, sekundengenaue Ereigniszeit. Liefert true, wenn ein Statuswechsel oder eine
@@ -202,11 +260,32 @@ public class AttendanceAccountingService {
         || !occurredAt.atZone(BERLIN).toLocalDate().equals(date)) {
       throw new IllegalArgumentException("INVALID_STATUS_TIME");
     }
-    var day = lockDay(studentId, date, false);
-    if (day == null) {
-      throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
+    var day = lockEditableDay(studentId, date);
+    requireAllowedStatus(day, status);
+    var at = utc(occurredAt);
+    var changes = new ArrayList<Change>();
+    if (status == AttendanceStatus.ABWESEND) {
+      // Rücknahme eines Fehlklicks: Jede händisch gesetzte Anwesenheit ab dem neuen Zeitpunkt wird
+      // zu ihrem eigenen Zeitpunkt überschrieben. Frühere Anwesenheit bleibt bestehen
+      day.audits().stream()
+          .filter(
+              audit ->
+                  manualPresence(audit)
+                      && !audit.occurredAt().isBefore(at)
+                      && !retracted(audit, day.audits()))
+          .map(Audit::occurredAt)
+          .distinct()
+          .sorted()
+          .forEach(
+              time ->
+                  addStatusChange(changes, statusAt(day.audits(), time), status, time, actor.id()));
     }
-    return applyStatusChange(day, status, occurredAt, actor.id());
+    addStatusChange(changes, statusAt(projectChanges(day, changes), at), status, at, actor.id());
+    if (changes.isEmpty()) {
+      // Ohne Statuswechsel gleicht der Abgleich nur noch offene Minuten aus
+      changes.add(new Change(AuditEventType.STATUS_CHANGE, status, status, at, actor.id(), null));
+    }
+    return reconcile(day, changes, null).changed();
   }
 
   /** Entschuldigt die noch offenen Unterrichtsfehlzeiten des gewählten Berliner Tags */
@@ -215,18 +294,19 @@ public class AttendanceAccountingService {
     var actor = authorization.currentStaff();
     requireStudentClassAccess(studentId, actor);
     var day = lockHistoryDay(studentId, date);
-    if (calculate(date, day.slots(), day.timeline(), day.now()).unexcusedSeconds() == 0) {
+    var timeline = day.timeline();
+    if (calculate(date, day.slots(), timeline, day.now()).unexcusedSeconds() == 0) {
       return false;
     }
     var changes =
-        AttendanceHistory.openAbsences(date, day.slots(), day.timeline()).stream()
+        AttendanceHistory.openAbsenceStarts(date, day.slots(), timeline).stream()
             .map(
-                absence ->
+                start ->
                     new Change(
                         AuditEventType.STATUS_CHANGE,
                         AttendanceStatus.ABWESEND,
                         AttendanceStatus.ENTSCHULDIGT,
-                        LocalDateTime.ofInstant(absence.startsAt(), ZoneOffset.UTC),
+                        start,
                         actor.id(),
                         null))
             .toList();
@@ -235,7 +315,7 @@ public class AttendanceAccountingService {
 
   /**
    * Bucht zusätzliche unentschuldigte Minuten mit einem Pflichtvermerk ohne Änderung des
-   * Statusverlaufs
+   * Statusverlaufs. Eine Wiederholung mit derselben requestId bucht nicht erneut
    */
   @Transactional
   public boolean addManualAbsence(
@@ -250,10 +330,9 @@ public class AttendanceAccountingService {
     }
     var day = lockEditableDay(studentId, date);
     // Nach Unterrichtsende ist der Tag buchbar, vorher nur nach erfasster Anwesenheit
+    boolean today = date.equals(berlinDate(day.now()));
     if (!lessonsOver(date, day.slots(), day.now())
-        && !(date.equals(berlinDate(day.now()))
-            && wasPresent(day.audits())
-            && teachingTime(date, day.slots().getFirst().startsAt()).isBefore(day.now()))) {
+        && !(today && wasPresent(day.audits()) && lessonsStarted(date, day.slots(), day.now()))) {
       throw new IllegalArgumentException("INVALID_ATTENDANCE_DATE");
     }
     if (day.attendance() != null) {
@@ -298,34 +377,23 @@ public class AttendanceAccountingService {
   }
 
   private static Change manualAbsenceChange(LocalDate date, Long staffId) {
-    var datedAt = LocalDateTime.ofInstant(date.atStartOfDay(BERLIN).toInstant(), ZoneOffset.UTC);
-    return new Change(AuditEventType.MANUAL_ABSENCE_MINUTES, null, null, datedAt, staffId, null);
+    return new Change(
+        AuditEventType.MANUAL_ABSENCE_MINUTES, null, null, dayStart(date), staffId, null);
   }
 
   /**
-   * Liefert die noch zulässigen händischen Minuten: geplante Unterrichtsminuten abzüglich der bis
-   * now berechneten und der bereits händisch gebuchten Fehlminuten des Tages
+   * Buchungen ohne Statuswechsel wie händische Minuten oder ein Unterrichtsausfall gehören zum Tag,
+   * nicht zu einem Zeitpunkt; ihr Protokoll gilt ab Tagesbeginn. Die Berechnung liest die Zeit nur
+   * aus Statusereignissen
    */
-  static long manualAbsenceLimit(
-      LocalDate date, List<Slot> slots, List<Audit> timeline, LocalDateTime now) {
-    var booked = calculate(date, slots, timeline, now);
-    return Math.max(
-        0,
-        plannedMinutes(slots)
-            - booked.unexcused()
-            - booked.excused()
-            - manualAbsenceMinutes(timeline));
+  private static LocalDateTime dayStart(LocalDate date) {
+    return utc(date.atStartOfDay(BERLIN).toInstant());
   }
 
-  /** Summiert die geplanten Unterrichtsminuten der Slots eines Tages ohne Pausen */
-  static long plannedMinutes(List<Slot> slots) {
-    return slots.stream()
-            .mapToLong(slot -> Duration.between(slot.startsAt(), slot.endsAt()).getSeconds())
-            .sum()
-        / 60;
-  }
-
-  /** Ändert den Status im halboffenen Zeitraum und belässt die übrigen Statusereignisse */
+  /**
+   * Ändert den Status im halboffenen Zeitraum und belässt die übrigen Statusereignisse. Ein
+   * künftiger Zeitraum wird als Vormerkung gespeichert
+   */
   @Transactional
   public boolean correctStatusPeriod(
       Long studentId, LocalDate date, AttendanceStatus status, LocalTime start, LocalTime end) {
@@ -344,6 +412,7 @@ public class AttendanceAccountingService {
       throw new IllegalArgumentException("INVALID_STATUS_TIME");
     }
     var day = lockEditableDay(studentId, date);
+    requireLessonBetween(day, from, until);
     requireAllowedStatus(day, status);
     var changes = periodChanges(day.timeline(), status, from, until, actor.id(), true);
     return !changes.isEmpty() && reconcile(day, changes, null).changed();
@@ -371,7 +440,7 @@ public class AttendanceAccountingService {
       return !changes.isEmpty() && reconcile(day, changes, null).changed();
     }
 
-    // Die laufende Entschuldigung gilt weiter, ohne ein Audit in der Zukunft anzulegen.
+    // Die laufende Entschuldigung gilt weiter, ohne ein Audit in der Zukunft anzulegen
     if (day.plannedStatuses().stream()
         .anyMatch(
             planned ->
@@ -391,30 +460,36 @@ public class AttendanceAccountingService {
         && planned.status() != AttendanceStatus.BETRIEBLICH_ENTSCHULDIGT) {
       throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_STATUS");
     }
-    var now = now();
-    if (!planned.start().isAfter(now) || planned.date().isAfter(lastPreviewDate(berlinDate(now)))) {
+    if (planned.date().isAfter(lastPreviewDate(berlinDate(now())))) {
       throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_DATE");
     }
-    var day = lockDay(planned.studentId(), planned.date(), false);
-    if (day == null || hasOverlappingSlots(day.slots())) {
-      throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
-    }
-    return savePlannedStatus(day, planned, staffId);
+    return savePlannedStatus(
+        lockEditableDay(planned.studentId(), planned.date()), planned, staffId);
   }
 
+  /**
+   * Verlangt, dass der Zeitraum eine stattfindende Stunde berührt. Sonst hätte ein Status keine
+   * Wirkung und würde nur protokolliert. Der Code ist der des Frontends für „In diesem Zeitraum ist
+   * kein Unterricht geplant“, für Vormerkungen wie für Korrekturen
+   */
+  private static void requireLessonBetween(Day day, LocalDateTime from, LocalDateTime until) {
+    for (var slot : day.slots()) {
+      if (teachingTime(day.date(), slot.startsAt()).isBefore(until)
+          && teachingTime(day.date(), slot.endsAt()).isAfter(from)) {
+        return;
+      }
+    }
+    throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_TIME");
+  }
+
+  /**
+   * Speichert eine Vormerkung, die eine stattfindende Stunde betrifft und keine andere überlappt
+   */
   private boolean savePlannedStatus(Day day, PlannedStatus planned, Long staffId) {
     if (!planned.start().isAfter(day.now())) {
       throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_DATE");
     }
-    boolean scheduledLesson =
-        day.slots().stream()
-            .anyMatch(
-                slot ->
-                    teachingTime(day.date(), slot.startsAt()).isBefore(planned.end())
-                        && teachingTime(day.date(), slot.endsAt()).isAfter(planned.start()));
-    if (!scheduledLesson) {
-      throw new IllegalArgumentException("INVALID_PLANNED_ATTENDANCE_TIME");
-    }
+    requireLessonBetween(day, planned.start(), planned.end());
     if (day.plannedStatuses().contains(planned)) {
       return false;
     }
@@ -429,14 +504,15 @@ public class AttendanceAccountingService {
     return true;
   }
 
+  /** Vormerkungen und die Wochenhistorie reichen bis zum Ende der übernächsten Kalenderwoche */
   private static LocalDate lastPreviewDate(LocalDate today) {
     return today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY)).plusWeeks(2);
   }
 
-  private static LocalDateTime teachingTime(LocalDate date, LocalTime time) {
-    return LocalDateTime.ofInstant(date.atTime(time).atZone(BERLIN).toInstant(), ZoneOffset.UTC);
-  }
-
+  /**
+   * Setzt den Status im Zeitraum from bis until. Statusereignisse innerhalb des Zeitraums werden zu
+   * ihrem Zeitpunkt überschrieben. Mit restoreAfterPeriod gilt ab until wieder der bisherige Status
+   */
   private static List<Change> periodChanges(
       List<Audit> audits,
       AttendanceStatus status,
@@ -444,6 +520,7 @@ public class AttendanceAccountingService {
       LocalDateTime until,
       Long staffId,
       boolean restoreAfterPeriod) {
+    // Bei gleicher Ereigniszeit überschreibt das Ereignis mit der höheren ID das frühere
     var original = new TreeMap<LocalDateTime, AttendanceStatus>();
     audits.stream()
         .filter(audit -> audit.status() != null)
@@ -472,19 +549,6 @@ public class AttendanceAccountingService {
     }
   }
 
-  /** Wandelt eine eindeutige, sekundengenaue Berliner Uhrzeit in UTC um, sonst gilt der Code */
-  private static LocalDateTime berlinTime(LocalDate date, LocalTime time, String invalidCode) {
-    if (time == null || time.getNano() != 0) {
-      throw new IllegalArgumentException(invalidCode);
-    }
-    var local = date.atTime(time);
-    var offsets = BERLIN.getRules().getValidOffsets(local);
-    if (offsets.size() != 1) {
-      throw new IllegalArgumentException(invalidCode);
-    }
-    return LocalDateTime.ofInstant(local.toInstant(offsets.getFirst()), ZoneOffset.UTC);
-  }
-
   /** Sperrt einen Tag, dessen stattfindender Unterricht bereits vollständig beendet ist */
   private Day lockHistoryDay(Long studentId, LocalDate date) {
     if (date.isAfter(berlinDate(now()))) {
@@ -497,16 +561,14 @@ public class AttendanceAccountingService {
     return day;
   }
 
-  /** Prüft, ob die letzte stattfindende Stunde des Tages bis now beendet ist */
-  private static boolean lessonsOver(LocalDate date, List<Slot> slots, LocalDateTime now) {
-    return !slots.isEmpty() && !teachingTime(date, slots.getLast().endsAt()).isAfter(now);
-  }
-
   private Day lockEditableDay(Long studentId, LocalDate date) {
     return lockEditableDay(studentId, date, false);
   }
 
-  /** Wie oben; mit withoutLessons auch für einen Tag, dessen Unterricht ganz ausgefallen ist */
+  /**
+   * Sperrt einen Tag für Korrekturen der Lehrkraft. Überlappende Slots gelten als Datenproblem. Mit
+   * withoutLessons genügt ein Tag, dessen Unterricht ganz ausgefallen ist
+   */
   private Day lockEditableDay(Long studentId, LocalDate date, boolean withoutLessons) {
     var day = lockDay(studentId, date, withoutLessons);
     if (day == null || hasOverlappingSlots(day.slots())) {
@@ -515,6 +577,7 @@ public class AttendanceAccountingService {
     return day;
   }
 
+  /** Prüft die Klassenrechte für den Schüler und liefert seine Klassen-ID */
   private Long requireStudentClassAccess(Long studentId, StaffIdentity actor) {
     var classId =
         students
@@ -524,84 +587,19 @@ public class AttendanceAccountingService {
     return classId;
   }
 
-  private boolean applyStatusChange(
-      Day day, AttendanceStatus status, Instant occurredAt, Long staffId) {
-    requireAllowedStatus(day, status);
-    var at = LocalDateTime.ofInstant(occurredAt, ZoneOffset.UTC);
-    var changes = new ArrayList<Change>();
-    if (status == AttendanceStatus.ABWESEND) {
-      // Rücknahme eines Fehlklicks: Jede händisch gesetzte Anwesenheit ab dem neuen Zeitpunkt wird
-      // zu ihrem eigenen Zeitpunkt überschrieben. Frühere Anwesenheit bleibt bestehen
-      day.audits().stream()
-          .filter(
-              audit ->
-                  manualPresence(audit)
-                      && !audit.occurredAt().isBefore(at)
-                      && !retracted(audit, day.audits()))
-          .map(Audit::occurredAt)
-          .distinct()
-          .sorted()
-          .forEach(
-              time ->
-                  addStatusChange(changes, statusAt(day.audits(), time), status, time, staffId));
-    }
-    addStatusChange(changes, statusAt(projectChanges(day, changes), at), status, at, staffId);
-    if (changes.isEmpty()) {
-      // Ohne Statuswechsel gleicht der Abgleich wie bisher nur offene Minuten aus
-      changes.add(new Change(AuditEventType.STATUS_CHANGE, status, status, at, staffId, null));
-    }
-    return reconcile(day, changes, null).changed();
-  }
-
   private static void requireAllowedStatus(Day day, AttendanceStatus status) {
     if (status == AttendanceStatus.ABWESEND && !canMarkAbsent(day.audits())) {
       throw new IllegalArgumentException("ATTENDANCE_ALREADY_PRESENT");
     }
   }
 
-  /**
-   * ABWESEND bleibt als Korrektur zulässig, solange kein RFID-Scan des Tages vorliegt. Eine nur
-   * händisch gesetzte Anwesenheit lässt sich damit zurücknehmen
-   */
-  static boolean canMarkAbsent(List<Audit> audits) {
-    return audits.stream().noneMatch(audit -> audit.type() == AuditEventType.SCAN);
-  }
-
-  /** Prüft, ob am Tag eine nicht zurückgenommene Anwesenheit erfasst ist */
-  static boolean wasPresent(List<Audit> audits) {
-    return audits.stream()
-        .anyMatch(
-            audit -> audit.status() == AttendanceStatus.ANWESEND && !retracted(audit, audits));
-  }
-
-  private static boolean manualPresence(Audit audit) {
-    return audit.type() == AuditEventType.STATUS_CHANGE
-        && audit.status() == AttendanceStatus.ANWESEND;
-  }
-
-  /**
-   * Eine händisch gesetzte Anwesenheit gilt als zurückgenommen, wenn eine spätere Korrektur sie zum
-   * selben Zeitpunkt mit ABWESEND überschreibt. Scans lassen sich nicht zurücknehmen
-   */
-  static boolean retracted(Audit presence, List<Audit> audits) {
-    return manualPresence(presence)
-        && audits.stream()
-            .anyMatch(
-                later ->
-                    later.status() == AttendanceStatus.ABWESEND
-                        && later.id() != null
-                        && presence.id() != null
-                        && later.id() > presence.id()
-                        && later.occurredAt().equals(presence.occurredAt()));
-  }
-
-  /** Berechnet die Auswirkungen einer Entschuldigung ohne Buchung. */
+  /** Berechnet die Auswirkungen einer Entschuldigung ohne Buchung */
   @Transactional(readOnly = true)
   public ExcusalImpact previewExcusal(Excusal request) {
     return excusalImpact(excusalBookings(request, authorization.currentStaff(), false));
   }
 
-  /** Prüft Vorschau und Rechte erneut und bucht alle bestätigten Schultage gemeinsam. */
+  /** Prüft Vorschau und Rechte erneut und bucht alle bestätigten Schultage gemeinsam */
   @Transactional
   public ExcusalImpact confirmExcusal(Excusal request, ExcusalImpact expected) {
     var bookings = excusalBookings(request, authorization.currentStaff(), true);
@@ -616,7 +614,7 @@ public class AttendanceAccountingService {
     return current;
   }
 
-  /** Zeitfenster oder ganztägige Entschuldigung mit optionalem Grund in Berliner Ortszeit. */
+  /** Zeitfenster oder ganztägige Entschuldigung mit optionalem Grund in Berliner Ortszeit */
   public record Excusal(
       @NotNull @Positive Long classId,
       @NotNull @Positive Long studentId,
@@ -627,12 +625,14 @@ public class AttendanceAccountingService {
       AttendanceStatus status,
       @Size(max = 250) String reason) {}
 
+  /** Enthält die Minutenänderungen aller betroffenen Schultage einer Entschuldigung */
   public record ExcusalImpact(long unexcusedRemoved, long excusedAdded, List<ExcusalDay> days) {
     public boolean hasEffect() {
       return !days.isEmpty();
     }
   }
 
+  /** Enthält Status und Minutenänderungen eines Schultags; pending kennzeichnet eine Vormerkung */
   public record ExcusalDay(
       LocalDate date,
       boolean pending,
@@ -643,6 +643,10 @@ public class AttendanceAccountingService {
 
   private record ExcusalBooking(Day day, Change change, ExcusalDay impact) {}
 
+  /**
+   * Prüft die Entschuldigung und ermittelt je Schultag die Buchung. Mit lock werden Klasse,
+   * Löschdatum und Schüler wie beim Buchen gesperrt; die Vorschau liest ohne Schreibsperre
+   */
   private List<ExcusalBooking> excusalBookings(Excusal request, StaffIdentity actor, boolean lock) {
     authorization.requireClassAccess(request.classId(), actor);
     if (!request.classId().equals(requireStudentClassAccess(request.studentId(), actor))) {
@@ -665,19 +669,15 @@ public class AttendanceAccountingService {
     if (request.date().isBefore(plan.startsOn()) || endDate.isAfter(plan.endsOn())) {
       throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
     }
-    var periods = accounting.findPeriods(request.classId(), lock);
-    requirePlanPeriods(plan, periods);
-    var slots = accounting.findSlots(plan.timetableId(), lock);
-    var cancellations = accounting.findCancellations(request.classId());
+    var lessons = lessons(plan, lock);
     var now = now();
     if (!retained(plan, now)) {
       throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
     }
     var deadlineId =
-        lock
-            ? deletionDates.getOrCreate(plan.endsOn()).getId()
-            : deletionDates.findId(plan.endsOn());
+        lock ? deletionDates.getOrCreate(plan.endsOn()).id() : deletionDates.findId(plan.endsOn());
     var account = accounting.findAccount(request.studentId(), request.classId(), lock).orElse(null);
+    // Nach dem Warten auf die Sperren gilt die aktuelle Zeit
     now = now();
     if (account == null || !retained(plan, now)) {
       throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
@@ -685,10 +685,12 @@ public class AttendanceAccountingService {
     var history = history(plan, account, deadlineId, now, lock);
     var planned =
         plannedByDate(request.studentId(), request.date(), endDate, berlinDate(now), lock);
+    var reason =
+        request.reason() == null || request.reason().isBlank() ? null : request.reason().strip();
     var bookings = new ArrayList<ExcusalBooking>();
     boolean scheduled = false;
     for (var date = request.date(); !date.isAfter(endDate); date = date.plusDays(1)) {
-      var daySlots = slotsFor(plan, periods, slots, cancellations, date);
+      var daySlots = lessons.on(date);
       if (daySlots.isEmpty()) {
         continue;
       }
@@ -713,16 +715,14 @@ public class AttendanceAccountingService {
       var start =
           timed
               ? berlinTime(date, request.startsAt(), "INVALID_EXCUSAL_TIME")
-              : teachingTime(date, day.slots().getFirst().startsAt());
+              : teachingTime(date, daySlots.getFirst().startsAt());
       var end =
           timed
               ? berlinTime(date, request.endsAt(), "INVALID_EXCUSAL_TIME")
-              : teachingTime(date, day.slots().getLast().endsAt());
-      if (!start.isBefore(end) || (timed && end.isAfter(day.now()))) {
+              : teachingTime(date, daySlots.getLast().endsAt());
+      if (!start.isBefore(end) || (timed && end.isAfter(now))) {
         throw new IllegalArgumentException("INVALID_EXCUSAL_TIME");
       }
-      var reason =
-          request.reason() == null || request.reason().isBlank() ? null : request.reason().strip();
       var change =
           new Change(
               AuditEventType.TIMED_EXCUSAL,
@@ -732,12 +732,14 @@ public class AttendanceAccountingService {
               actor.id(),
               null,
               new ExcusalWindow(end, status, reason));
-      boolean pending = end.isAfter(day.now());
-      var through = pending ? end : day.now();
-      var before = calculate(date, day.slots(), day.timeline(), through);
+      // Eine ganztägige Vormerkung zeigt die Wirkung bis zum Ende ihres Zeitraums
+      boolean pending = end.isAfter(now);
+      var through = pending ? end : now;
+      var timeline = day.timeline();
+      var before = calculate(date, daySlots, timeline, through);
       var afterTimeline =
           includePlannedStatuses(projectChanges(day, List.of(change)), day.plannedStatuses());
-      var after = calculate(date, day.slots(), afterTimeline, through);
+      var after = calculate(date, daySlots, afterTimeline, through);
       if (before.unexcusedSeconds() > after.unexcusedSeconds()) {
         bookings.add(
             new ExcusalBooking(
@@ -746,7 +748,7 @@ public class AttendanceAccountingService {
                 new ExcusalDay(
                     date,
                     pending,
-                    fullDay(day, day.timeline(), before, through).status(),
+                    fullDay(day, timeline, before, through).status(),
                     fullDay(day, afterTimeline, after, through).status(),
                     before.unexcused() - after.unexcused(),
                     after.excused() - before.excused())));
@@ -775,11 +777,11 @@ public class AttendanceAccountingService {
     if (date == null || date.isAfter(today)) {
       throw new IllegalArgumentException("INVALID_ATTENDANCE_DATE");
     }
-    var plan = readPlan(classId);
-    var slots = daySlots(plan, now).apply(date);
-    var audits = accounting.findDayAudits(classId, date, today);
+    var slots = retainedLessons(readPlan(classId), now).on(date);
+    var audits =
+        accounting.findClassDayAudits(classId, date, date, today).getOrDefault(date, Map.of());
     var plannedStatuses =
-        accounting.findClassPlannedStatuses(classId, date, today).stream()
+        accounting.findClassPlannedStatuses(classId, date, date, today).stream()
             .collect(Collectors.groupingBy(PlannedStatus::studentId));
     List<DailyStudent> result = new ArrayList<>();
     for (var student : students.findAttendanceStudents(classId)) {
@@ -803,7 +805,7 @@ public class AttendanceAccountingService {
   public List<StudentExport> readExport(Map<Long, List<Long>> selection) {
     var actor = authorization.currentStaff();
     var accessible = classes.findAccessible(actor.id(), actor.administrator());
-    var accessibleIds = accessible.stream().map(c -> c.id()).collect(Collectors.toSet());
+    var accessibleIds = accessible.stream().map(ClassData::id).collect(Collectors.toSet());
     if (!accessibleIds.containsAll(selection.keySet())) {
       throw new AccessDeniedException("CLASS_ACCESS_DENIED");
     }
@@ -816,11 +818,9 @@ public class AttendanceAccountingService {
         continue;
       }
       var classId = schoolClass.id();
-      var plan = readPlan(classId);
-      var periods = accounting.findPeriods(classId, false);
-      requirePlanPeriods(plan, periods);
+      var lessons = lessons(readPlan(classId), false);
       var start =
-          periods.stream()
+          lessons.periods().stream()
               .filter(
                   period -> !today.isBefore(period.startsOn()) && !today.isAfter(period.endsOn()))
               .map(Period::startsOn)
@@ -835,7 +835,6 @@ public class AttendanceAccountingService {
         throw new IllegalArgumentException("INVALID_EXPORT_SELECTION");
       }
 
-      var slots = daySlots(plan, periods);
       var audits = accounting.findClassDayAudits(classId, start, today, today);
       var plannedStatuses =
           accounting.findClassPlannedStatuses(classId, start, today, today).stream()
@@ -844,7 +843,7 @@ public class AttendanceAccountingService {
                       PlannedStatus::date, Collectors.groupingBy(PlannedStatus::studentId)));
       Map<Long, List<ExportDay>> days = new HashMap<>();
       for (var date = start; !date.isAfter(today); date = date.plusDays(1)) {
-        var daySlots = slots.apply(date);
+        var daySlots = lessons.on(date);
         var dayAudits = audits.getOrDefault(date, Map.of());
         var dayStatuses = plannedStatuses.getOrDefault(date, Map.of());
         for (var student : roster) {
@@ -901,6 +900,10 @@ public class AttendanceAccountingService {
       int excusedDays,
       List<ExportDay> days) {}
 
+  /**
+   * Beschreibt den Tag eines Schülers für Live-Anwesenheit und Export. Liefert null, wenn für ihn
+   * an diesem Tag weder Unterricht geplant noch etwas gebucht ist
+   */
   private static DailyStudent readStudentDay(
       LocalDate date,
       LocalDateTime now,
@@ -915,10 +918,7 @@ public class AttendanceAccountingService {
     var timeline = includePlannedStatuses(dayAudits, plannedStatuses);
     var contribution = planned ? calculate(date, slots, timeline, now) : null;
     var full = planned ? fullAbsenceStatus(date, slots, timeline, contribution, now) : null;
-    long minutes =
-        planned
-            ? contribution.unexcused() + manualAbsenceMinutes(dayAudits)
-            : dayAudits.stream().mapToLong(Audit::unexcusedDelta).sum();
+    long manual = manualAbsenceMinutes(dayAudits);
     var status = statusAt(timeline, now);
     boolean present = wasPresent(dayAudits);
     if (status == AttendanceStatus.ABWESEND) {
@@ -930,15 +930,19 @@ public class AttendanceAccountingService {
         student.firstName(),
         student.lastName(),
         status,
-        minutes,
+        planned ? contribution.unexcused() + manual : bookedUnexcused(dayAudits),
         present,
         full,
-        manualAbsenceMinutes(dayAudits),
-        planned ? contribution.excused() : dayAudits.stream().mapToLong(Audit::excusedDelta).sum(),
+        manual,
+        planned ? contribution.excused() : bookedExcused(dayAudits),
         planned && canMarkAbsent(dayAudits),
         student.birthDate());
   }
 
+  /**
+   * Zeigt für einen abwesenden Schüler eine wirksame Entschuldigung an. Eine ganztägige Korrektur
+   * endet mit der letzten Stunde und bleibt danach sichtbar
+   */
   private static AttendanceStatus displayedExcusal(
       List<Audit> timeline,
       List<Slot> slots,
@@ -957,17 +961,19 @@ public class AttendanceAccountingService {
                     && !audit.occurredAt().isAfter(at)
                     && audit.excusalEndsAt().isAfter(at))
         .max(Comparator.comparing(Audit::id))
-        .map(
-            audit ->
-                audit.excusalStatus() == null
-                    ? AttendanceStatus.ENTSCHULDIGT
-                    : audit.excusalStatus())
-        // Eine ganztägige Statuskorrektur endet mit der letzten Stunde; sie bleibt danach sichtbar
+        .map(AttendanceAccountingService::excusalStatus)
         .orElseGet(
             () -> {
               var status = statusAt(timeline, at);
               return excused(status) ? status : AttendanceStatus.ABWESEND;
             });
+  }
+
+  /** Liefert den Status einer befristeten Entschuldigung; Altbestand gilt als ENTSCHULDIGT */
+  private static AttendanceStatus excusalStatus(Audit excusal) {
+    return excusal.excusalStatus() == null
+        ? AttendanceStatus.ENTSCHULDIGT
+        : excusal.excusalStatus();
   }
 
   /** Liefert vergangene Berliner Tagesdaten der Woche eines autorisierten Schülers */
@@ -980,19 +986,15 @@ public class AttendanceAccountingService {
       throw new IllegalArgumentException("INVALID_ATTENDANCE_DATE");
     }
     var joined = joinedOn(studentId, classId);
-    var plan = readPlan(classId);
+    var lessons = retainedLessons(readPlan(classId), now);
     var weekStart = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
     var weekEnd = weekStart.plusDays(6);
-    var lessons = daySlots(plan, now);
     var audits = accounting.findStudentDayAudits(studentId, weekStart, weekEnd, today);
     var fullAbsences = accounting.findFullAbsences(studentId, weekStart, weekEnd, today);
     var plannedStatuses = plannedByDate(studentId, weekStart, weekEnd, today, false);
     var manualEntries = accounting.findManualEntries(studentId, weekStart, weekEnd, today);
     var resetDay =
-        accounting
-            .latestResetAt(studentId)
-            .map(AttendanceAccountingService::berlinDate)
-            .orElse(LocalDate.MIN);
+        accounting.latestResetAt(studentId).map(TimeConfig::berlinDate).orElse(LocalDate.MIN);
     var days = new ArrayList<HistoryDay>();
     for (var day = weekStart; !day.isAfter(weekEnd); day = day.plusDays(1)) {
       var dayPlans = plannedStatuses.getOrDefault(day, List.of());
@@ -1003,69 +1005,44 @@ public class AttendanceAccountingService {
               .sorted(Comparator.comparing(Audit::occurredAt))
               .map(ExcusalView::from)
               .toList();
-      var slots = day.isBefore(joined) ? List.<Slot>of() : lessons.apply(day);
+      var entries = effectiveManualEntries(manualEntries.getOrDefault(day, List.of()));
+      var slots = day.isBefore(joined) ? List.<Slot>of() : lessons.on(day);
       if (hasOverlappingSlots(slots)) {
         slots = List.of();
       }
-      var dayDate = day;
       boolean past = day.isBefore(today);
-      boolean elapsedToday =
-          day.equals(today)
-              && slots.stream()
-                  .anyMatch(slot -> teachingTime(dayDate, slot.startsAt()).isBefore(now));
-      boolean lessonsRemaining =
-          slots.stream().anyMatch(slot -> teachingTime(dayDate, slot.endsAt()).isAfter(now));
+      boolean elapsedToday = day.equals(today) && lessonsStarted(day, slots, now);
+      boolean lessonsRemaining = !slots.isEmpty() && !lessonsOver(day, slots, now);
       boolean unlocked = day.isAfter(resetDay);
-      // Nach der letzten Stunde ist der heutige Tag wie ein vergangener bearbeitbar
-      boolean finished = past || (day.equals(today) && lessonsOver(day, slots, now));
-      boolean canCorrectStatus = unlocked && !slots.isEmpty() && (past || elapsedToday);
       boolean canPlanStatus = unlocked && !past && lessonsRemaining;
       var preview =
           past
               ? List.<PlannedStatusView>of()
               : dayPlans.stream().map(PlannedStatusView::from).toList();
-      if (past || elapsedToday) {
-        // Ein noch laufender Unterrichtstag liefert den Zwischenstand bis jetzt
-        var timeline = slots.isEmpty() ? dayAudits : includePlannedStatuses(dayAudits, dayPlans);
+      if (!past && !elapsedToday) {
         days.add(
-            AttendanceHistory.describe(
-                day,
-                slots,
-                timeline,
-                now,
-                finished && unlocked,
-                canCorrectStatus,
-                canPlanStatus,
-                elapsedToday && lessonsRemaining,
-                preview,
-                fullAbsences.get(day),
-                excusals,
-                effectiveManualEntries(manualEntries.getOrDefault(day, List.of()))));
-      } else {
-        days.add(
-            new HistoryDay(
-                day,
-                null,
-                null,
-                null,
-                false,
-                null,
-                false,
-                false,
-                manualAbsenceMinutes(dayAudits),
-                canCorrectStatus,
-                canPlanStatus,
-                preview,
-                null,
-                wasPresent(dayAudits),
-                unlocked && elapsedToday && wasPresent(dayAudits),
-                excusals,
-                plannedMinutes(slots),
-                false,
-                false,
-                effectiveManualEntries(manualEntries.getOrDefault(day, List.of())),
-                0));
+            AttendanceHistory.upcoming(
+                day, slots, dayAudits, canPlanStatus, preview, excusals, entries));
+        continue;
       }
+      // Nach der letzten Stunde ist der heutige Tag wie ein vergangener bearbeitbar. Ein noch
+      // laufender Unterrichtstag liefert den Zwischenstand bis jetzt
+      boolean finished = past || lessonsOver(day, slots, now);
+      var timeline = slots.isEmpty() ? dayAudits : includePlannedStatuses(dayAudits, dayPlans);
+      days.add(
+          AttendanceHistory.describe(
+              day,
+              slots,
+              timeline,
+              now,
+              finished && unlocked,
+              unlocked && !slots.isEmpty(),
+              canPlanStatus,
+              elapsedToday && lessonsRemaining,
+              preview,
+              fullAbsences.get(day),
+              excusals,
+              entries));
     }
     return new HistoryWeek(weekStart, weekEnd, days);
   }
@@ -1087,22 +1064,17 @@ public class AttendanceAccountingService {
     var now = now();
     var today = berlinDate(now);
     var joined = joinedOn(studentId, classId);
-    var plan = readPlan(classId);
-    var lessons = daySlots(plan, now);
+    var lessons = retainedLessons(readPlan(classId), now);
     var audits = accounting.findStudentDayAudits(studentId, from, to, today);
     var plannedStatuses = plannedByDate(studentId, from, to, today, false);
     var days = new ArrayList<CalendarDay>();
     for (var date = from; !date.isAfter(to); date = date.plusDays(1)) {
-      var daySlots = lessons.apply(date);
+      var daySlots = lessons.on(date);
       var dayAudits = audits.getOrDefault(date, List.of());
       boolean absent = false;
       if (!date.isAfter(today)) {
         if (daySlots.isEmpty() || hasOverlappingSlots(daySlots) || date.isBefore(joined)) {
-          absent =
-              dayAudits.stream()
-                      .mapToLong(audit -> (long) audit.unexcusedDelta() + audit.excusedDelta())
-                      .sum()
-                  > 0;
+          absent = bookedUnexcused(dayAudits) + bookedExcused(dayAudits) > 0;
         } else {
           var timeline =
               includePlannedStatuses(dayAudits, plannedStatuses.getOrDefault(date, List.of()));
@@ -1119,7 +1091,7 @@ public class AttendanceAccountingService {
   private LocalDate joinedOn(Long studentId, Long classId) {
     return students
         .findCreatedAt(studentId, classId)
-        .map(AttendanceAccountingService::berlinDate)
+        .map(TimeConfig::berlinDate)
         .orElseThrow(() -> new IllegalArgumentException("STUDENT_NOT_FOUND"));
   }
 
@@ -1133,8 +1105,13 @@ public class AttendanceAccountingService {
   /** Ein Kalendertag des Schülerprofils mit Unterrichts- und Fehlzeitkennzeichen */
   public record CalendarDay(LocalDate date, boolean lessonDay, boolean absent) {}
 
+  /** Enthält die Tage einer Woche von Montag bis Sonntag */
   public record HistoryWeek(LocalDate startsOn, LocalDate endsOn, List<HistoryDay> days) {}
 
+  /**
+   * Ein Tag der Wochenhistorie. Fehlminuten sind null, solange der Tag noch nicht begonnen hat. Die
+   * can-Felder sagen, welche Korrekturen die Oberfläche anbieten darf
+   */
   public record HistoryDay(
       LocalDate date,
       Long unexcusedMinutes,
@@ -1166,9 +1143,6 @@ public class AttendanceAccountingService {
     }
   }
 
-  /** Eine wirksame händische Fehlminutenbuchung mit ihrem Vermerk; Altbestand hat keinen */
-  public record ManualAbsenceEntry(long minutes, String note) {}
-
   /** Behält nur die Buchungen nach der letzten Rücknahme des Tages */
   private static List<ManualAbsenceEntry> effectiveManualEntries(List<ManualAbsenceEntry> entries) {
     var effective = new ArrayList<ManualAbsenceEntry>();
@@ -1189,22 +1163,24 @@ public class AttendanceAccountingService {
     return accounting.findManualAbsences(classId, date, berlinDate(now()));
   }
 
+  /** Eine befristete Entschuldigung mit Berliner Uhrzeiten */
   public record ExcusalView(
       LocalTime startsAt, LocalTime endsAt, AttendanceStatus status, String reason) {
     private static ExcusalView from(Audit audit) {
       return new ExcusalView(
-          audit.occurredAt().toInstant(ZoneOffset.UTC).atZone(BERLIN).toLocalTime(),
-          audit.excusalEndsAt().toInstant(ZoneOffset.UTC).atZone(BERLIN).toLocalTime(),
-          audit.excusalStatus() == null ? AttendanceStatus.ENTSCHULDIGT : audit.excusalStatus(),
+          inBerlin(audit.occurredAt()).toLocalTime(),
+          inBerlin(audit.excusalEndsAt()).toLocalTime(),
+          excusalStatus(audit),
           audit.excusalReason());
     }
   }
 
+  /** Eine Vormerkung mit Berliner Uhrzeiten */
   public record PlannedStatusView(LocalTime startsAt, LocalTime endsAt, AttendanceStatus status) {
     private static PlannedStatusView from(PlannedStatus planned) {
       return new PlannedStatusView(
-          planned.start().atZone(ZoneOffset.UTC).withZoneSameInstant(BERLIN).toLocalTime(),
-          planned.end().atZone(ZoneOffset.UTC).withZoneSameInstant(BERLIN).toLocalTime(),
+          inBerlin(planned.start()).toLocalTime(),
+          inBerlin(planned.end()).toLocalTime(),
           planned.status());
     }
   }
@@ -1215,6 +1191,7 @@ public class AttendanceAccountingService {
         .collect(Collectors.groupingBy(PlannedStatus::date));
   }
 
+  /** Unterscheidet ganz und teilweise unentschuldigt versäumte Tage */
   public enum AbsenceLevel {
     FULL,
     PARTIAL
@@ -1230,7 +1207,7 @@ public class AttendanceAccountingService {
   public CurrentClass findCurrentClass() {
     var actor = authorization.currentStaff();
     var now = now();
-    var berlin = now.atOffset(ZoneOffset.UTC).atZoneSameInstant(BERLIN);
+    var berlin = inBerlin(now);
     var today = berlin.toLocalDate();
     var time = berlin.toLocalTime();
     var serverTime = now.toInstant(ZoneOffset.UTC);
@@ -1238,7 +1215,7 @@ public class AttendanceAccountingService {
     LocalTime nextStart = null;
     var accessible =
         classes.findAccessible(actor.id(), actor.administrator()).stream()
-            .sorted(Comparator.comparing(SchoolClassRepository.ClassData::id))
+            .sorted(Comparator.comparing(ClassData::id))
             .toList();
     for (var schoolClass : accessible) {
       var plan = classes.findPlan(schoolClass.id(), false).orElse(null);
@@ -1247,7 +1224,7 @@ public class AttendanceAccountingService {
       }
       List<Slot> slots;
       try {
-        slots = daySlots(plan, now).apply(today);
+        slots = retainedLessons(plan, now).on(today);
       } catch (InvalidClassBlockAssignmentException dataProblem) {
         LOG.warn("CURRENT_CLASS_SKIPPED_INVALID_BLOCK_ASSIGNMENT classId={}", schoolClass.id());
         continue;
@@ -1272,26 +1249,23 @@ public class AttendanceAccountingService {
    */
   public record CurrentClass(Long classId, Instant serverTime) {}
 
-  /** Liefert die gültigen Unterrichtszeiten der gewählten Berliner Schulwoche. */
+  /** Liefert die gültigen Unterrichtszeiten der gewählten Berliner Schulwoche */
   @Transactional(readOnly = true)
   public ClassWeek readClassWeek(Long classId, LocalDate date) {
     authorization.requireClassAccess(classId, authorization.currentStaff());
     var plan = readPlan(classId);
+    var lessons = lessons(plan, false);
     var monday = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
     var days = new TreeMap<LocalDate, List<Slot>>();
-    var periods = accounting.findPeriods(classId, false);
-    requirePlanPeriods(plan, periods);
-    var slots = accounting.findSlots(plan.timetableId(), false);
-    var cancellations = accounting.findCancellations(classId);
     var cancelled = new TreeMap<LocalDate, List<LocalTime>>();
     for (int index = 0; index < 5; index++) {
       var day = monday.plusDays(index);
-      var daySlots = scheduledSlots(plan, periods, slots, day);
+      var daySlots = lessons.scheduledOn(day);
       days.put(day, daySlots);
       cancelled.put(
           day,
           daySlots.stream()
-              .filter(slot -> cancellations.stream().anyMatch(known -> cancels(known, day, slot)))
+              .filter(slot -> lessons.cancelled(day, slot))
               .map(Slot::startsAt)
               .toList());
     }
@@ -1335,23 +1309,21 @@ public class AttendanceAccountingService {
             .lockPlan(classId)
             .orElseThrow(() -> new IllegalArgumentException("CLASS_NOT_FOUND"));
     var now = now();
-    var periods = accounting.findPeriods(classId, true);
-    requirePlanPeriods(plan, periods);
-    var slots = accounting.findSlots(plan.timetableId(), true);
+    var lessons = lessons(plan, true);
     var targets =
-        scheduledSlots(plan, periods, slots, date).stream()
+        lessons.scheduledOn(date).stream()
             .filter(slot -> startsAt == null || slot.startsAt().equals(startsAt))
             .toList();
     // Ein Ausfall gilt für jede Stunde, mit der sich seine gespeicherte Zeitspanne überschneidet
     var recorded =
-        accounting.findCancellations(classId).stream()
+        lessons.cancellations().stream()
             .filter(
                 cancellation ->
                     cancellation.date().equals(date)
                         && (startsAt == null
                             || cancellation.startsAt().equals(startsAt)
                             || targets.stream()
-                                .anyMatch(slot -> cancels(cancellation, date, slot))))
+                                .anyMatch(slot -> ClassLessons.cancels(cancellation, date, slot))))
             .toList();
     List<Slot> added = List.of();
     if (cancel) {
@@ -1360,7 +1332,9 @@ public class AttendanceAccountingService {
       }
       added =
           targets.stream()
-              .filter(slot -> recorded.stream().noneMatch(known -> cancels(known, date, slot)))
+              .filter(
+                  slot ->
+                      recorded.stream().noneMatch(known -> ClassLessons.cancels(known, date, slot)))
               .toList();
       if (added.isEmpty()) {
         return false;
@@ -1372,7 +1346,7 @@ public class AttendanceAccountingService {
     if (!retained(plan, now) || date.isBefore(plan.startsOn()) || date.isAfter(plan.endsOn())) {
       throw new IllegalArgumentException("ATTENDANCE_DAY_LOCKED_OR_UNPLANNED");
     }
-    var deadlineId = deletionDates.getOrCreate(plan.endsOn()).getId();
+    var deadlineId = deletionDates.getOrCreate(plan.endsOn()).id();
     var accounts = accounting.lockAccounts(classId);
     var histories = new ArrayList<History>();
     for (var account : accounts) {
@@ -1396,8 +1370,9 @@ public class AttendanceAccountingService {
     if (date.isAfter(today)) {
       return true;
     }
-    var daySlots = slotsFor(plan, periods, slots, accounting.findCancellations(classId), date);
-    // Ein ganz ausgefallener Tag kann beim Tagesabschluss ohne Buchung geblieben sein.
+    // Nach der Änderung zählen die neu geladenen Ausfälle
+    var daySlots = lessons(plan, true).on(date);
+    // Ein ganz ausgefallener Tag kann beim Tagesabschluss ohne Buchung geblieben sein
     boolean bookMissingAttendance = !cancel && lessonsOver(date, daySlots, now);
     for (int index = 0; index < accounts.size(); index++) {
       var account = accounts.get(index);
@@ -1418,27 +1393,30 @@ public class AttendanceAccountingService {
               history.dayAudits(attendance),
               accounting.findPlannedStatuses(account.id(), date, date, today, true),
               now),
-          new Change(AuditEventType.LESSON_CANCELLATION, null, null, now, actor.id(), null));
+          new Change(
+              AuditEventType.LESSON_CANCELLATION, null, null, dayStart(date), actor.id(), null));
     }
     return true;
   }
 
-  /**
-   * Lädt Blöcke, Slots und Ausfälle der Klasse einmal und liefert danach je Tag die stattfindenden
-   * Slots. Nach Ablauf der Aufbewahrungsfrist des Plans gibt es keine
-   */
-  private Function<LocalDate, List<Slot>> daySlots(ClassPlan plan, LocalDateTime now) {
-    if (!retained(plan, now)) {
-      return date -> List.of();
+  /** Lädt Blöcke, Unterrichtszeiten und Ausfälle der Klasse, bei lock mit Lesesperren */
+  private ClassLessons lessons(ClassPlan plan, boolean lock) {
+    var periods = accounting.findPeriods(plan.classId(), lock);
+    if (periods.stream().anyMatch(period -> !period.planId().equals(plan.planId()))) {
+      throw new InvalidClassBlockAssignmentException();
     }
-    return daySlots(plan, accounting.findPeriods(plan.classId(), false));
+    return new ClassLessons(
+        plan,
+        periods,
+        accounting.findSlots(plan.timetableId(), lock),
+        accounting.findCancellations(plan.classId()));
   }
 
-  private Function<LocalDate, List<Slot>> daySlots(ClassPlan plan, List<Period> periods) {
-    requirePlanPeriods(plan, periods);
-    var slots = accounting.findSlots(plan.timetableId(), false);
-    var cancellations = accounting.findCancellations(plan.classId());
-    return date -> slotsFor(plan, periods, slots, cancellations, date);
+  /**
+   * Lädt den Unterricht ohne Sperren. Nach Ablauf der Aufbewahrungsfrist des Plans gibt es keinen
+   */
+  private ClassLessons retainedLessons(ClassPlan plan, LocalDateTime now) {
+    return retained(plan, now) ? lessons(plan, false) : ClassLessons.none(plan);
   }
 
   /** Enthält sichtbare Schülerdaten mit Tagesstatus und unentschuldigten Fehlminuten des Tages */
@@ -1473,10 +1451,13 @@ public class AttendanceAccountingService {
                   }
                   var deadline = deletionDates.getOrCreate(plan.endsOn());
                   var accounts = accounting.lockAccounts(classId);
-                  return completeDays(plan, accounts, deadline.getId(), now());
+                  return completeDays(plan, accounts, deadline.id(), now());
                 });
       } catch (RuntimeException failure) {
-        LOG.error("DAILY_CLOSE_CLASS_FAILED");
+        LOG.error(
+            "DAILY_CLOSE_CLASS_FAILED classId={} type={}",
+            classId,
+            failure.getClass().getSimpleName());
       }
     }
     return changed;
@@ -1491,25 +1472,18 @@ public class AttendanceAccountingService {
     if (!retained(plan, now)) {
       return 0;
     }
-    var periods = accounting.findPeriods(plan.classId(), true);
-    requirePlanPeriods(plan, periods);
-    var slots = accounting.findSlots(plan.timetableId(), true);
-    var cancellations = accounting.findCancellations(plan.classId());
+    var lessons = lessons(plan, true);
+    var today = berlinDate(now);
+    var end = plan.endsOn().isBefore(today) ? plan.endsOn() : today;
     int changed = 0;
     for (Account original : accounts) {
       var history = history(plan, original, deletionDateId, now);
       var account = original;
       var start = firstAccountingDate(plan, account, history.resetDay());
-      var today = berlinDate(now);
-      var end = plan.endsOn().isBefore(today) ? plan.endsOn() : today;
       var planned = plannedByDate(account.id(), start, end, today, true);
       for (var date = start; !date.isAfter(end); date = date.plusDays(1)) {
-        var daySlots = slotsFor(plan, periods, slots, cancellations, date);
-        if (daySlots.isEmpty()) {
-          continue;
-        }
-        var lastEnd = date.atTime(daySlots.getLast().endsAt()).atZone(BERLIN).toInstant();
-        if (lastEnd.isAfter(now.toInstant(ZoneOffset.UTC))) {
+        var daySlots = lessons.on(date);
+        if (!lessonsOver(date, daySlots, now)) {
           continue;
         }
         var attendance = history.attendances().get(date);
@@ -1524,16 +1498,9 @@ public class AttendanceAccountingService {
                 history.dayAudits(attendance),
                 planned.getOrDefault(date, List.of()),
                 now);
+        var lastEnd = teachingTime(date, daySlots.getLast().endsAt());
         var booked =
-            reconcile(
-                day,
-                new Change(
-                    AuditEventType.DAILY_CLOSE,
-                    null,
-                    null,
-                    LocalDateTime.ofInstant(lastEnd, ZoneOffset.UTC),
-                    null,
-                    null));
+            reconcile(day, new Change(AuditEventType.DAILY_CLOSE, null, null, lastEnd, null, null));
         account = booked.account();
         if (booked.changed()) {
           changed++;
@@ -1563,24 +1530,18 @@ public class AttendanceAccountingService {
     }
     var deadline = deletionDates.getOrCreate(plan.endsOn());
     var account = accounting.findAccount(studentId, classId, true).orElse(null);
+    // Nach dem Warten auf die Sperren gilt die aktuelle Zeit
     var now = now();
     if (account == null || !retained(plan, now) || date.isBefore(berlinDate(account.createdAt()))) {
       return null;
     }
-    var history = history(plan, account, deadline.getId(), now);
+    var history = history(plan, account, deadline.id(), now);
     if (!date.isAfter(history.resetDay())) {
       return null;
     }
-    var periods = accounting.findPeriods(classId, true);
-    requirePlanPeriods(plan, periods);
-    var slots =
-        slotsFor(
-            plan,
-            periods,
-            accounting.findSlots(plan.timetableId(), true),
-            accounting.findCancellations(classId),
-            date);
-    if (slots.isEmpty() && !(withoutLessons && active(periods, date))) {
+    var lessons = lessons(plan, true);
+    var slots = lessons.on(date);
+    if (slots.isEmpty() && !(withoutLessons && lessons.inBlock(date))) {
       return null;
     }
     var attendance = history.attendances().get(date);
@@ -1588,7 +1549,7 @@ public class AttendanceAccountingService {
         plan,
         account,
         date,
-        deadline.getId(),
+        deadline.id(),
         slots,
         attendance,
         history.dayAudits(attendance),
@@ -1596,37 +1557,32 @@ public class AttendanceAccountingService {
         now);
   }
 
-  /**
-   * Berechnet beide Fehlminutensummen des Tages und zieht die bereits protokollierten Summen ab.
-   * Nur diese Differenzen werden auf die Konten gebucht. Ein Statuswechsel wird auch ohne
-   * Minutenänderung protokolliert. Ohne Status- oder Minutenänderung entsteht keine Buchung
-   */
   private Booking reconcile(Day day, Change change) {
     return reconcile(day, List.of(change), null);
   }
 
+  /**
+   * Berechnet beide Fehlminutensummen des Tages und zieht die bereits protokollierten Summen ab.
+   * Nur diese Differenzen werden auf die Konten gebucht. Ein Statuswechsel wird auch ohne
+   * Minutenänderung protokolliert. Ohne Status- oder Minutenänderung entsteht keine Buchung.
+   * Händische Minuten bucht manual unverändert, ohne den übrigen Tag neu zu berechnen
+   */
   private Booking reconcile(Day day, List<Change> changes, ManualBooking manual) {
     var events = projectChanges(day, changes);
     var timeline = includePlannedStatuses(events, day.plannedStatuses());
     var target = calculate(day.date(), day.slots(), timeline, day.now());
     var previous = day.attendance() == null ? FullDay.NONE : day.attendance().fullDay();
-    var full =
-        manual == null
-            ? fullDay(day, timeline, target, day.now())
-                .includingManualMinutes(manualAbsenceMinutes(day.audits()))
-            : previous.includingManualMinutes(manual.minutes());
+    long manualMinutes = manualAbsenceMinutes(day.audits());
+    FullDay full;
     int unexcusedDelta;
     int excusedDelta;
     if (manual == null) {
+      full = fullDay(day, timeline, target, day.now()).includingManualMinutes(manualMinutes);
       unexcusedDelta =
-          Math.toIntExact(
-              target.unexcused()
-                  + manualAbsenceMinutes(day.audits())
-                  - day.audits().stream().mapToLong(Audit::unexcusedDelta).sum());
-      excusedDelta =
-          Math.toIntExact(
-              target.excused() - day.audits().stream().mapToLong(Audit::excusedDelta).sum());
+          Math.toIntExact(target.unexcused() + manualMinutes - bookedUnexcused(day.audits()));
+      excusedDelta = Math.toIntExact(target.excused() - bookedExcused(day.audits()));
     } else {
+      full = previous.includingManualMinutes(manual.minutes());
       unexcusedDelta = manual.minutes();
       excusedDelta = 0;
     }
@@ -1654,6 +1610,7 @@ public class AttendanceAccountingService {
             ? accounting.insertAttendance(account.id(), day.date(), status, day.now())
             : day.attendance().id();
     for (var change : changes) {
+      // Die Minutendeltas stehen am letzten Protokoll der Buchung
       boolean last = change == changes.getLast();
       var entry =
           audit(
@@ -1686,30 +1643,7 @@ public class AttendanceAccountingService {
             Math.toIntExact(contribution.excused()));
   }
 
-  static AttendanceStatus fullAbsenceStatus(
-      LocalDate date,
-      List<Slot> slots,
-      List<Audit> timeline,
-      Contribution contribution,
-      LocalDateTime through) {
-    if (slots.isEmpty()
-        || hasOverlappingSlots(slots)
-        || teachingTime(date, slots.getLast().endsAt()).isAfter(through)
-        || wasPresent(timeline)) {
-      return null;
-    }
-    long teachingSeconds =
-        slots.stream()
-            .mapToLong(slot -> Duration.between(slot.startsAt(), slot.endsAt()).getSeconds())
-            .sum();
-    if (contribution.unexcusedSeconds() + contribution.excusedSeconds() != teachingSeconds) {
-      return null;
-    }
-    return contribution.unexcusedSeconds() > 0
-        ? AttendanceStatus.ABWESEND
-        : AttendanceStatus.ENTSCHULDIGT;
-  }
-
+  /** Ergänzt die Protokolle des Tages um die Änderungen; ihre vorläufige ID ordnet sie zuletzt */
   private static List<Audit> projectChanges(Day day, List<Change> changes) {
     var events = new ArrayList<>(day.audits());
     for (var change : changes) {
@@ -1720,32 +1654,24 @@ public class AttendanceAccountingService {
     return events;
   }
 
-  static long manualAbsenceMinutes(List<Audit> audits) {
-    return audits.stream()
-        .filter(audit -> audit.type() == AuditEventType.MANUAL_ABSENCE_MINUTES)
-        .mapToLong(Audit::unexcusedDelta)
-        .sum();
-  }
-
   private static Audit audit(
       Day day, Change change, Long id, Long attendanceId, int unexcusedDelta, int excusedDelta) {
     boolean statusChange = change.before() != change.after();
+    var excusal = change.excusal();
     return new Audit(
         id,
         attendanceId,
         day.deletionDateId(),
         change.type(),
         change.at(),
-        change.excusal() == null ? null : change.excusal().end(),
-        change.excusal() == null ? null : change.excusal().status(),
-        change.excusal() == null ? null : change.excusal().reason(),
+        excusal == null ? null : excusal.end(),
+        excusal == null ? null : excusal.status(),
+        excusal == null ? null : excusal.reason(),
         statusChange ? change.after() : null,
         unexcusedDelta,
         excusedDelta,
         statusChange ? change.before() : null);
   }
-
-  private record ManualBooking(int minutes, UUID requestId, String note) {}
 
   /**
    * Prüft, ob ein Zeitpunkt angegeben ist, keine Sekundenbruchteile hat und nicht in der Zukunft
@@ -1757,7 +1683,7 @@ public class AttendanceAccountingService {
 
   /** Liefert die aktuelle UTC-Zeit auf ganze Sekunden gekürzt */
   private LocalDateTime now() {
-    return LocalDateTime.ofInstant(clock.instant().truncatedTo(ChronoUnit.SECONDS), ZoneOffset.UTC);
+    return utc(clock.instant().truncatedTo(ChronoUnit.SECONDS));
   }
 
   /**
@@ -1765,60 +1691,6 @@ public class AttendanceAccountingService {
    */
   private static boolean retained(ClassPlan plan, LocalDateTime now) {
     return berlinDate(now).isBefore(plan.endsOn().plusMonths(6));
-  }
-
-  /** Verlangt, dass alle zugeordneten Blöcke zum aktuellen Klassenplan gehören */
-  private static void requirePlanPeriods(ClassPlan plan, List<Period> periods) {
-    if (periods.stream().anyMatch(period -> !period.planId().equals(plan.planId()))) {
-      throw new InvalidClassBlockAssignmentException();
-    }
-  }
-
-  /**
-   * Liefert die stattfindenden Slots des Tages. Ausgefallene Unterrichtszeiten zählen nicht als
-   * geplanter Unterricht. Ein Ausfall gilt für jeden Slot des Datums, mit dem sich seine
-   * gespeicherte Zeitspanne überschneidet, auch nach einer späteren Verschiebung der Stunde
-   */
-  private static List<Slot> slotsFor(
-      ClassPlan plan,
-      List<Period> periods,
-      List<Slot> slots,
-      List<Cancellation> cancellations,
-      LocalDate date) {
-    return scheduledSlots(plan, periods, slots, date).stream()
-        .filter(
-            slot ->
-                cancellations.stream().noneMatch(cancellation -> cancels(cancellation, date, slot)))
-        .toList();
-  }
-
-  /** Prüft, ob der Ausfall am Datum zeitlich in den Slot fällt */
-  private static boolean cancels(Cancellation cancellation, LocalDate date, Slot slot) {
-    return cancellation.date().equals(date)
-        && cancellation.startsAt().isBefore(slot.endsAt())
-        && cancellation.endsAt().isAfter(slot.startsAt());
-  }
-
-  /** Liefert die Slots des Wochentags innerhalb des Plans und eines zugeordneten Blocks */
-  private static List<Slot> scheduledSlots(
-      ClassPlan plan, List<Period> periods, List<Slot> slots, LocalDate date) {
-    if (date.isBefore(plan.startsOn()) || date.isAfter(plan.endsOn()) || !active(periods, date)) {
-      return List.of();
-    }
-    return slots.stream().filter(slot -> slot.occursOn(date)).toList();
-  }
-
-  /**
-   * Prüft, ob sich Slots des Tages überschneiden. Erwartet nach Beginn sortierte Slots, daher
-   * genügt der Vergleich mit dem Vorgänger. Direkt anschließende Slots überschneiden sich nicht
-   */
-  private static boolean hasOverlappingSlots(List<Slot> daySlots) {
-    for (int i = 1; i < daySlots.size(); i++) {
-      if (daySlots.get(i).startsAt().isBefore(daySlots.get(i - 1).endsAt())) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**
@@ -1839,14 +1711,14 @@ public class AttendanceAccountingService {
     return start;
   }
 
-  /**
-   * Prüft die Anwesenheiten und Protokolle des aktuellen Plans gegen die Konten. Der letzte Reset
-   * dieses Plans sperrt seinen Berliner Tag und alle früheren Tage des Plans.
-   */
   private History history(ClassPlan plan, Account account, Long deletionDateId, LocalDateTime now) {
     return history(plan, account, deletionDateId, now, true);
   }
 
+  /**
+   * Prüft die Anwesenheiten und Protokolle des aktuellen Plans gegen die Konten. Der letzte Reset
+   * dieses Plans sperrt seinen Berliner Tag und alle früheren Tage des Plans
+   */
   private History history(
       ClassPlan plan, Account account, Long deletionDateId, LocalDateTime now, boolean lock) {
     var attendances =
@@ -1882,21 +1754,14 @@ public class AttendanceAccountingService {
             .max(Comparator.comparing(Audit::id));
     long resetId = reset.map(Audit::id).orElse(0L);
     LocalDate resetDay = reset.map(audit -> berlinDate(audit.occurredAt())).orElse(LocalDate.MIN);
-    if (audits.stream()
-        .anyMatch(audit -> audit.id() > resetId && !attendanceIds.contains(audit.attendanceId()))) {
+    var sinceReset = audits.stream().filter(audit -> audit.id() > resetId).toList();
+    if (sinceReset.stream().anyMatch(audit -> !attendanceIds.contains(audit.attendanceId()))) {
       throw new IllegalStateException("CLASS_NOT_FULLY_ACCOUNTED");
     }
-    long auditedUnexcused =
-        audits.stream()
-            .filter(audit -> audit.id() > resetId)
-            .mapToLong(Audit::unexcusedDelta)
-            .sum();
-    long auditedExcused =
-        audits.stream().filter(audit -> audit.id() > resetId).mapToLong(Audit::excusedDelta).sum();
     if (account.unexcused() < 0
         || account.excused() < 0
-        || account.unexcused() != auditedUnexcused
-        || account.excused() != auditedExcused) {
+        || account.unexcused() != bookedUnexcused(sinceReset)
+        || account.excused() != bookedExcused(sinceReset)) {
       throw new IllegalStateException("CLASS_NOT_FULLY_ACCOUNTED");
     }
     var byDate = attendances.stream().collect(Collectors.toMap(DayAttendance::date, day -> day));
@@ -1918,61 +1783,14 @@ public class AttendanceAccountingService {
   }
 
   /**
-   * Blendet Vormerkungen in den Statusverlauf ein. Ein tatsächlich erfasstes Statusereignis ab
-   * Beginn des Zeitraums übernimmt den weiteren Verlauf. Ohne solches Ereignis gilt nach Ablauf der
-   * Vormerkung wieder der ursprüngliche Status.
-   */
-  private static List<Audit> includePlannedStatuses(
-      List<Audit> audits, List<PlannedStatus> plannedStatuses) {
-    if (plannedStatuses.isEmpty()) {
-      return audits;
-    }
-    var timeline = new ArrayList<>(audits);
-    for (var planned : plannedStatuses) {
-      timeline.add(plannedEvent(planned.start(), planned.status(), Long.MIN_VALUE + 1));
-      boolean superseded =
-          audits.stream()
-              .anyMatch(
-                  audit ->
-                      audit.status() != null
-                          && !audit.occurredAt().isBefore(planned.start())
-                          && audit.occurredAt().isBefore(planned.end()));
-      if (!superseded) {
-        timeline.add(plannedEvent(planned.end(), statusAt(audits, planned.end()), Long.MIN_VALUE));
-      }
-    }
-    return timeline;
-  }
-
-  private static Audit plannedEvent(LocalDateTime at, AttendanceStatus status, long order) {
-    // Nur für die Berechnung. Die Vormerkung selbst ist mit Akteur und Erstellungszeit gespeichert.
-    return new Audit(order, null, null, AuditEventType.STATUS_CHANGE, at, status, 0, 0, null);
-  }
-
-  /**
-   * Liefert den letzten Status bis einschließlich des angegebenen UTC-Zeitpunkts. Bei gleicher
-   * Ereigniszeit gewinnt die höhere Audit-ID. Ohne Statusereignis gilt ABWESEND
-   */
-  private static AttendanceStatus statusAt(List<Audit> audits, LocalDateTime at) {
-    return audits.stream()
-        .filter(audit -> audit.status() != null && !audit.occurredAt().isAfter(at))
-        .max(Comparator.comparing(Audit::occurredAt).thenComparing(Audit::id))
-        .map(Audit::status)
-        .orElse(AttendanceStatus.ABWESEND);
-  }
-
-  /**
    * Prüft nach Ende der heutigen Slots die Konten und Tagesabrechnung. Nach Ablauf der
    * Aufbewahrungsfrist entfällt die Prüfung der Historie. Der Aufrufer hält die Sperren für Klasse,
    * Löschdatum und Schüler
    */
   void requireFullyAccounted(
       ClassPlan plan, List<Account> accounts, Long deletionDateId, LocalDateTime now) {
-    var periods = accounting.findPeriods(plan.classId(), true);
-    var slots = accounting.findSlots(plan.timetableId(), true);
-    var cancellations = accounting.findCancellations(plan.classId());
-    requirePlanPeriods(plan, periods);
-    LocalDate today = berlinDate(now);
+    var lessons = lessons(plan, true);
+    var today = berlinDate(now);
     if (accounts.stream().anyMatch(account -> account.unexcused() < 0 || account.excused() < 0)) {
       throw new IllegalStateException("CLASS_NOT_FULLY_ACCOUNTED");
     }
@@ -1980,28 +1798,17 @@ public class AttendanceAccountingService {
       return;
     }
     for (Account account : accounts) {
+      // history prüft bereits Tagesstatus und Konten; hier zählt der Abgleich jedes Tages
       var history = history(plan, account, deletionDateId, now);
       var start = firstAccountingDate(plan, account, history.resetDay());
       var planned = plannedByDate(account.id(), start, today, today, true);
-      for (LocalDate date = start; !date.isAfter(today); date = date.plusDays(1)) {
-        var daySlots = slotsFor(plan, periods, slots, cancellations, date);
+      for (var date = start; !date.isAfter(today); date = date.plusDays(1)) {
         var attendance = history.attendances().get(date);
         var dayAudits = history.dayAudits(attendance);
         var timeline = includePlannedStatuses(dayAudits, planned.getOrDefault(date, List.of()));
-        if (attendance == null) {
-          var target = calculate(date, daySlots, timeline, now);
-          if (target.unexcused() == 0 && target.excused() == 0) {
-            continue;
-          }
-          throw new IllegalStateException("CLASS_NOT_FULLY_ACCOUNTED");
-        }
-        var target = calculate(date, daySlots, timeline, now);
-        var lastStatus = statusAt(dayAudits, now);
-        if (dayAudits.isEmpty()
-            || attendance.status() != lastStatus
-            || target.unexcused() + manualAbsenceMinutes(dayAudits)
-                != dayAudits.stream().mapToLong(Audit::unexcusedDelta).sum()
-            || target.excused() != dayAudits.stream().mapToLong(Audit::excusedDelta).sum()) {
+        var target = calculate(date, lessons.on(date), timeline, now);
+        if (target.unexcused() + manualAbsenceMinutes(dayAudits) != bookedUnexcused(dayAudits)
+            || target.excused() != bookedExcused(dayAudits)) {
           throw new IllegalStateException("CLASS_NOT_FULLY_ACCOUNTED");
         }
       }
@@ -2013,133 +1820,27 @@ public class AttendanceAccountingService {
    * beendet ist
    */
   void requireNoRemainingSlots(ClassPlan plan, LocalDateTime now) {
-    var periods = accounting.findPeriods(plan.classId(), true);
-    requirePlanPeriods(plan, periods);
-    var berlinNow = now.atOffset(ZoneOffset.UTC).atZoneSameInstant(BERLIN);
-    if (slotsFor(
-            plan,
-            periods,
-            accounting.findSlots(plan.timetableId(), true),
-            accounting.findCancellations(plan.classId()),
-            berlinNow.toLocalDate())
-        .stream()
+    var berlinNow = inBerlin(now);
+    if (lessons(plan, true).on(berlinNow.toLocalDate()).stream()
         .anyMatch(slot -> slot.endsAt().isAfter(berlinNow.toLocalTime()))) {
       throw new IllegalStateException("CLASS_HAS_REMAINING_SLOTS");
     }
   }
 
   /**
-   * Berechnet Fehlminuten bis zum UTC-Zeitpunkt through für den Berliner Kalendertag date. Nur Zeit
-   * innerhalb der Slots zählt. Pausen und spätere Slotanteile bleiben unberücksichtigt. ABWESEND
-   * erhöht unentschuldigte Minuten, die drei Entschuldigungsstatus erhöhen entschuldigte Minuten.
-   * ANWESEND und BETRIEB erzeugen keine Fehlminuten.
-   *
-   * <p>Die Sekunden werden je Konto über alle Slots summiert und erst danach auf ganze Minuten
-   * abgerundet
+   * Wandelt eine eindeutige, sekundengenaue Berliner Uhrzeit des Tages in UTC um. Sonst wird der
+   * Fehlercode geworfen, etwa für eine Uhrzeit in der Zeitumstellung
    */
-  static Contribution calculate(
-      LocalDate date, List<Slot> slots, List<Audit> audits, LocalDateTime through) {
-    var events =
-        audits.stream()
-            .filter(audit -> audit.status() != null)
-            .sorted(Comparator.comparing(Audit::occurredAt).thenComparing(Audit::id))
-            .toList();
-    if (events.stream().anyMatch(event -> !berlinDate(event.occurredAt()).equals(date))) {
-      throw new IllegalStateException("INVALID_ATTENDANCE_HISTORY");
+  private static LocalDateTime berlinTime(LocalDate date, LocalTime time, String invalidCode) {
+    if (time == null || time.getNano() != 0) {
+      throw new IllegalArgumentException(invalidCode);
     }
-    var excusals =
-        audits.stream()
-            .filter(audit -> audit.excusalEndsAt() != null)
-            .sorted(Comparator.comparing(Audit::occurredAt))
-            .toList();
-    long unexcused = 0;
-    long excused = 0;
-    for (Slot slot : slots) {
-      var cursor = date.atTime(slot.startsAt()).atZone(BERLIN).toInstant();
-      var end = date.atTime(slot.endsAt()).atZone(BERLIN).toInstant();
-      if (end.isAfter(through.toInstant(ZoneOffset.UTC))) {
-        end = through.toInstant(ZoneOffset.UTC);
-      }
-      if (!end.isAfter(cursor)) {
-        continue;
-      }
-      var status = AttendanceStatus.ABWESEND;
-      for (Audit event : events) {
-        var at = event.occurredAt().toInstant(ZoneOffset.UTC);
-        if (!at.isAfter(cursor)) {
-          status = event.status();
-        } else if (at.isBefore(end)) {
-          long seconds = Duration.between(cursor, at).getSeconds();
-          if (status == AttendanceStatus.ABWESEND) {
-            long covered = excusedSeconds(excusals, cursor, at);
-            unexcused += seconds - covered;
-            excused += covered;
-          } else if (excused(status)) {
-            excused += seconds;
-          }
-          cursor = at;
-          status = event.status();
-        }
-      }
-      long seconds = Duration.between(cursor, end).getSeconds();
-      if (status == AttendanceStatus.ABWESEND) {
-        long covered = excusedSeconds(excusals, cursor, end);
-        unexcused += seconds - covered;
-        excused += covered;
-      } else if (excused(status)) {
-        excused += seconds;
-      }
+    var local = date.atTime(time);
+    var offsets = BERLIN.getRules().getValidOffsets(local);
+    if (offsets.size() != 1) {
+      throw new IllegalArgumentException(invalidCode);
     }
-    return new Contribution(unexcused, excused);
-  }
-
-  /** Zählt die gemeinsame Abdeckung eines Abschnitts durch die sortierten Entschuldigungen */
-  private static long excusedSeconds(List<Audit> excusals, Instant start, Instant end) {
-    long covered = 0;
-    var cursor = start;
-    for (Audit excusal : excusals) {
-      var from = excusal.occurredAt().toInstant(ZoneOffset.UTC);
-      if (!from.isBefore(end)) {
-        break;
-      }
-      var until = excusal.excusalEndsAt().toInstant(ZoneOffset.UTC);
-      var overlapStart = from.isAfter(cursor) ? from : cursor;
-      var overlapEnd = until.isBefore(end) ? until : end;
-      if (overlapEnd.isAfter(overlapStart)) {
-        covered += Duration.between(overlapStart, overlapEnd).getSeconds();
-        cursor = overlapEnd;
-      }
-    }
-    return covered;
-  }
-
-  /** Prüft, ob der Status zum entschuldigten Minutenkonto beiträgt */
-  private static boolean excused(AttendanceStatus status) {
-    return status == AttendanceStatus.ENTSCHULDIGT
-        || status == AttendanceStatus.MIT_ATTEST_ENTSCHULDIGT
-        || status == AttendanceStatus.BETRIEBLICH_ENTSCHULDIGT;
-  }
-
-  /** Prüft, ob der Tag einschließlich der Grenzen in einem zugeordneten Block liegt */
-  private static boolean active(List<Period> periods, LocalDate date) {
-    return periods.stream()
-        .anyMatch(period -> !date.isBefore(period.startsOn()) && !date.isAfter(period.endsOn()));
-  }
-
-  /** Wandelt eine UTC-Zeit in den Berliner Kalendertag um */
-  static LocalDate berlinDate(LocalDateTime utc) {
-    return utc.atOffset(ZoneOffset.UTC).atZoneSameInstant(BERLIN).toLocalDate();
-  }
-
-  /** Enthält die berechneten unentschuldigten und entschuldigten Tagesminuten */
-  record Contribution(long unexcusedSeconds, long excusedSeconds) {
-    long unexcused() {
-      return unexcusedSeconds / 60;
-    }
-
-    long excused() {
-      return excusedSeconds / 60;
-    }
+    return utc(local.toInstant(offsets.getFirst()));
   }
 
   /**
@@ -2167,6 +1868,7 @@ public class AttendanceAccountingService {
       List<Audit> audits,
       List<PlannedStatus> plannedStatuses,
       LocalDateTime now) {
+    /** Liefert die Protokolle des Tages zusammen mit seinen Vormerkungen */
     List<Audit> timeline() {
       return includePlannedStatuses(audits, plannedStatuses);
     }
@@ -2200,11 +1902,15 @@ public class AttendanceAccountingService {
     }
   }
 
+  /** Enthält Ende, Status und Grund einer befristeten Entschuldigung */
+  private record ExcusalWindow(LocalDateTime end, AttendanceStatus status, String reason) {}
+
+  /** Enthält händisch gebuchte Minuten, die Auftrags-ID und den Vermerk */
+  private record ManualBooking(int minutes, UUID requestId, String note) {}
+
   /**
    * Enthält die resultierenden Fehlminutenkonten und gibt an, ob ein Änderungsprotokoll geschrieben
    * wurde
    */
-  private record ExcusalWindow(LocalDateTime end, AttendanceStatus status, String reason) {}
-
   private record Booking(Account account, boolean changed) {}
 }
