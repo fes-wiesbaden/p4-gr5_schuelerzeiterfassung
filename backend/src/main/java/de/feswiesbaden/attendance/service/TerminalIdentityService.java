@@ -14,7 +14,12 @@ public class TerminalIdentityService {
     this.terminals = terminals;
   }
 
-  /** Vergleicht die gemeldete Terminalnummer mit dem Zertifikat und liest die Raum-ID */
+  /**
+   * Vergleicht die gemeldete Terminalnummer mit dem Zertifikat und liest die Raum-ID. Eine Nummer,
+   * die nicht zum Zertifikat passt, steht im Scan selbst; er wird endgültig abgelehnt
+   * (SCAN_REJECTED). Fehlt nur das Terminal in der Datenbank, hilft ein späterer Versuch
+   * (TERMINAL_NOT_VERIFIED)
+   */
   @Transactional
   public Long resolveRoom(String verifiedSubject, int terminalId) {
     if (terminalId <= 0 || !("CN=terminal-" + terminalId).equals(verifiedSubject)) {
@@ -22,6 +27,6 @@ public class TerminalIdentityService {
     }
     return terminals
         .findRoomId(terminalId)
-        .orElseThrow(() -> new AccessDeniedException("SCAN_REJECTED"));
+        .orElseThrow(() -> new AccessDeniedException("TERMINAL_NOT_VERIFIED"));
   }
 }

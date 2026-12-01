@@ -30,7 +30,7 @@ public class TerminalProxyAuthentication {
         || !"SUCCESS".equals(request.getHeader("X-Terminal-Client-Verify"))
         || subject == null
         || subject.isBlank()) {
-      throw new AccessDeniedException("SCAN_REJECTED");
+      throw new AccessDeniedException("TERMINAL_NOT_VERIFIED");
     }
     return subject;
   }

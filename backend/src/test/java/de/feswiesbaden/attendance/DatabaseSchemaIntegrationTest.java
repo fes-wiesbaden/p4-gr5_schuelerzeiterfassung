@@ -3,6 +3,7 @@ package de.feswiesbaden.attendance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
@@ -12,28 +13,16 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.annotation.Transactional;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft Tabellenstruktur und Datenbankregeln mit MySQL */
-@SpringBootTest
-@Testcontainers
 @Transactional
 @Sql("/fixtures/attendance.sql")
-class DatabaseSchemaIntegrationTest {
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
-
-  @Autowired JdbcTemplate jdbc;
+class DatabaseSchemaIntegrationTest extends IntegrationTestBase {
 
   /** Prüft die vorgesehenen Spalten und Zuordnungstabellen des Datenmodells */
   @Test
@@ -124,7 +113,7 @@ class DatabaseSchemaIntegrationTest {
     assertThatThrownBy(
             () -> jdbc.update("UPDATE " + table + " SET " + column + " = 999999 LIMIT 1"))
         .isInstanceOf(DataIntegrityViolationException.class)
-        .hasRootCauseInstanceOf(java.sql.SQLIntegrityConstraintViolationException.class);
+        .hasRootCauseInstanceOf(SQLIntegrityConstraintViolationException.class);
 
     assertThat(rowsOf(table)).isEqualTo(before);
   }
@@ -158,7 +147,7 @@ class DatabaseSchemaIntegrationTest {
 
     assertThatThrownBy(() -> jdbc.update("DELETE FROM " + table))
         .isInstanceOf(DataIntegrityViolationException.class)
-        .hasRootCauseInstanceOf(java.sql.SQLIntegrityConstraintViolationException.class);
+        .hasRootCauseInstanceOf(SQLIntegrityConstraintViolationException.class);
 
     assertThat(rowsOf(table)).isEqualTo(before);
     assertThat(rowsOf("attendance_audit")).isEqualTo(audits);

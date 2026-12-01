@@ -1,5 +1,7 @@
 package de.feswiesbaden.attendance.repository;
 
+import static de.feswiesbaden.attendance.config.TimeConfig.utc;
+
 import de.feswiesbaden.attendance.enums.AuditEventType;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -8,6 +10,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -26,6 +29,8 @@ public class LogRepository {
       Map.of(
           "occurredAt",
           "a.occurred_at",
+          "recordedAt",
+          "a.created_at",
           // Alphabetisch nach den Anzeigenamen der Logs-Ansicht
           "eventType",
           """
@@ -41,6 +46,19 @@ public class LogRepository {
   private static final String STUDENT_SEARCH =
       "CONCAT(s.last_name, ', ', s.first_name, ' ', s.last_name)";
 
+  /**
+   * Sucht den Text unverändert und zusätzlich umgeschrieben wie in folded(): ß als ss, ae, oe und
+   * ue als a, o und u. Die Sortierfolge der Datenbank setzt ä, ö und ü mit a, o und u gleich. So
+   * findet wie in der Schülerliste „krueger“ „Krüger“ und „voss“ „Voß“, und „er“ findet weiter
+   * „Bauer“
+   */
+  private static final String SEARCH =
+      """
+      (? IS NULL OR %1$s LIKE ?
+       OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(%1$s), 'ß', 'ss'), 'ae', 'a'), 'oe', 'o'), 'ue', 'u')
+          LIKE ?)
+      """;
+
   private static final String ACTOR =
       """
       COALESCE(CONCAT(st.last_name, ', ', st.first_name, ' (', st.username, ')'),
@@ -53,10 +71,12 @@ public class LogRepository {
        LEFT JOIN student s ON s.rfid_uid = r.rfid_uid
        LEFT JOIN school_class c ON c.id = s.school_class_id
        WHERE r.scanned_at >= ? AND r.scanned_at < ?
-         AND (? IS NULL OR CONCAT_WS(' | ', %s, c.class_code) LIKE ?)
+         AND %s
          AND %s
       """
-          .formatted(STUDENT_SEARCH, SchoolClassRepository.CLASS_ACCESS);
+          .formatted(
+              SEARCH.formatted("CONCAT_WS(' | ', " + STUDENT_SEARCH + ", c.class_code)"),
+              SchoolClassRepository.CLASS_ACCESS);
 
   private static final String AUDIT_FROM =
       """
@@ -68,10 +88,15 @@ public class LogRepository {
        LEFT JOIN room rm ON rm.id = t.room_id
        WHERE a.occurred_at >= ? AND a.occurred_at < ?
          AND (? IS NULL OR a.event_type = ?)
-         AND (? IS NULL OR CONCAT_WS(' | ', %s, c.class_code, %s,
-                                     CONCAT(st.first_name, ' ', st.last_name)) LIKE ?)
+         AND %s
       """
-          .formatted(STUDENT_SEARCH, ACTOR);
+          .formatted(
+              SEARCH.formatted(
+                  "CONCAT_WS(' | ', "
+                      + STUDENT_SEARCH
+                      + ", c.class_code, "
+                      + ACTOR
+                      + ", CONCAT(st.first_name, ' ', st.last_name))"));
 
   private final JdbcTemplate jdbc;
 
@@ -79,58 +104,20 @@ public class LogRepository {
     this.jdbc = jdbc;
   }
 
-  /** Filter-, Sortier- und Seitenangaben einer Logabfrage */
-  public record LogQuery(
-      Instant from, Instant to, String search, String sort, boolean ascending, int page, int size) {
-    /** Der Suchbegriff kann personenbezogen sein und bleibt aus technischen Logs heraus */
-    @Override
-    public String toString() {
-      return "LogQuery[sort=" + sort + ", page=" + page + "]";
-    }
-
-    long offset() {
-      return (long) page * size;
-    }
-  }
-
-  /** Rohscan mit dem Schüler, dem die Karte aktuell zugeordnet ist */
-  public record RawScanEntry(String scanId, Instant scannedAt, String student, String classCode) {
-    /** Hält Schülerdaten aus der Textdarstellung für technische Logs heraus */
-    @Override
-    public String toString() {
-      return "RawScanEntry[scanId=" + scanId + "]";
-    }
-  }
-
-  /** Protokolleintrag mit auslösender Lehrkraft, auslösendem Terminal oder System */
-  public record AuditEntry(
-      Long id,
-      Instant occurredAt,
-      String eventType,
-      String student,
-      String classCode,
-      String actor,
-      String oldStatus,
-      String newStatus,
-      int unexcusedMinutesDelta,
-      int excusedMinutesDelta) {
-    /** Hält Schüler- und Mitarbeiterdaten aus der Textdarstellung für technische Logs heraus */
-    @Override
-    public String toString() {
-      return "AuditEntry[id=" + id + "]";
-    }
-  }
-
-  /** Eine Seite der Ergebnisse und die Gesamtzahl aller Treffer */
-  public record Page<T>(List<T> items, long total) {}
-
   /** Liefert Rohscans zugänglicher Klassen und für Administratoren auch unzugeordnete Scans */
   public Page<RawScanEntry> findRawScans(LogQuery query, Long staffId, boolean administrator) {
     var like = like(query.search());
     // Arrays.asList statt List.of, weil ein fehlender Suchbegriff als null gebunden wird
     var params =
         Arrays.<Object>asList(
-            utc(query.from()), utc(query.to()), like, like, administrator, staffId, staffId);
+            utc(query.from()),
+            utc(query.to()),
+            like,
+            like,
+            folded(like),
+            administrator,
+            staffId,
+            staffId);
     var items =
         jdbc.query(
             "SELECT r.scan_id, r.scanned_at, c.class_code,"
@@ -151,11 +138,13 @@ public class LogRepository {
   public Page<AuditEntry> findAudits(LogQuery query, AuditEventType eventType) {
     var type = eventType == null ? null : eventType.name();
     var like = like(query.search());
-    var params = Arrays.<Object>asList(utc(query.from()), utc(query.to()), type, type, like, like);
+    var params =
+        Arrays.<Object>asList(
+            utc(query.from()), utc(query.to()), type, type, like, like, folded(like));
     var items =
         jdbc.query(
             """
-            SELECT a.id, a.occurred_at, a.event_type, a.old_status, a.new_status,
+            SELECT a.id, a.occurred_at, a.created_at, a.event_type, a.old_status, a.new_status,
                    a.unexcused_minutes_delta, a.excused_minutes_delta, c.class_code,
                    CONCAT(s.last_name, ', ', s.first_name) AS student_name,
             """
@@ -168,6 +157,7 @@ public class LogRepository {
                 new AuditEntry(
                     row.getLong("id"),
                     instant(row.getObject("occurred_at", LocalDateTime.class)),
+                    instant(row.getObject("created_at", LocalDateTime.class)),
                     row.getString("event_type"),
                     row.getString("student_name"),
                     row.getString("class_code"),
@@ -211,6 +201,7 @@ public class LogRepository {
     return " ORDER BY " + column + direction + ", " + tieBreaker + direction + " LIMIT ? OFFSET ?";
   }
 
+  /** Bildet das LIKE-Muster aus dem Suchbegriff, ohne Suchbegriff null */
   private static String like(String search) {
     if (search == null || search.isBlank()) {
       return null;
@@ -219,11 +210,68 @@ public class LogRepository {
     return "%" + escaped + "%";
   }
 
-  private static LocalDateTime utc(Instant at) {
-    return LocalDateTime.ofInstant(at, ZoneOffset.UTC);
+  /** Schreibt im Muster wie SEARCH ß als ss und ae, oe und ue als a, o und u */
+  private static String folded(String like) {
+    if (like == null) {
+      return null;
+    }
+    return like.toLowerCase(Locale.ROOT)
+        .replace("ß", "ss")
+        .replace("ae", "a")
+        .replace("oe", "o")
+        .replace("ue", "u");
   }
 
   private static Instant instant(LocalDateTime at) {
     return at.toInstant(ZoneOffset.UTC);
   }
+
+  /** Filter-, Sortier- und Seitenangaben einer Logabfrage */
+  public record LogQuery(
+      Instant from, Instant to, String search, String sort, boolean ascending, int page, int size) {
+    /** Der Suchbegriff kann personenbezogen sein und bleibt aus technischen Logs heraus */
+    @Override
+    public String toString() {
+      return "LogQuery[sort=" + sort + ", page=" + page + "]";
+    }
+
+    long offset() {
+      return (long) page * size;
+    }
+  }
+
+  /** Rohscan mit dem Schüler, dem die Karte aktuell zugeordnet ist */
+  public record RawScanEntry(String scanId, Instant scannedAt, String student, String classCode) {
+    /** Hält Schülerdaten aus der Textdarstellung für technische Logs heraus */
+    @Override
+    public String toString() {
+      return "RawScanEntry[scanId=" + scanId + "]";
+    }
+  }
+
+  /**
+   * Protokolleintrag mit auslösender Lehrkraft, auslösendem Terminal oder System. occurredAt ist
+   * der Zeitpunkt, ab dem die Änderung wirkt, recordedAt der Zeitpunkt der Buchung
+   */
+  public record AuditEntry(
+      Long id,
+      Instant occurredAt,
+      Instant recordedAt,
+      String eventType,
+      String student,
+      String classCode,
+      String actor,
+      String oldStatus,
+      String newStatus,
+      int unexcusedMinutesDelta,
+      int excusedMinutesDelta) {
+    /** Hält Schüler- und Mitarbeiterdaten aus der Textdarstellung für technische Logs heraus */
+    @Override
+    public String toString() {
+      return "AuditEntry[id=" + id + "]";
+    }
+  }
+
+  /** Eine Seite der Ergebnisse und die Gesamtzahl aller Treffer */
+  public record Page<T>(List<T> items, long total) {}
 }

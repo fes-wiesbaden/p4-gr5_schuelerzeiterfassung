@@ -1,5 +1,6 @@
-package de.feswiesbaden.attendance.login;
+package de.feswiesbaden.attendance.api;
 
+import de.feswiesbaden.attendance.login.StaffLoginService;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;

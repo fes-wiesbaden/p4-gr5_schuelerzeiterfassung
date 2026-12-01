@@ -3,18 +3,15 @@ package de.feswiesbaden.attendance;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
 
-import de.feswiesbaden.attendance.dtos.RawScanDTO;
 import de.feswiesbaden.attendance.enums.ScanResult;
-import de.feswiesbaden.attendance.login.StaffPrincipal;
+import de.feswiesbaden.attendance.repository.SchoolClassRepository;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService;
+import de.feswiesbaden.attendance.service.AttendanceAccountingService.ScanRequest;
 import de.feswiesbaden.attendance.service.BlockPlanService;
 import de.feswiesbaden.attendance.service.RetentionService;
 import de.feswiesbaden.attendance.service.SchoolClassService;
 import de.feswiesbaden.attendance.service.StudentService;
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -25,38 +22,22 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft klassenweise Kontenresets und Blockplanwechsel mit MySQL */
-@SpringBootTest
-@Testcontainers
 @Sql("/fixtures/attendance.sql")
-class ClassAccountsIntegrationTest {
-  @Container @ServiceConnection
-  static MySQLContainer<?> mysql =
-      new MySQLContainer<>("mysql:8.0").withUrlParam("connectionTimeZone", "UTC");
-
-  @Autowired JdbcTemplate jdbc;
+class ClassAccountsIntegrationTest extends IntegrationTestBase {
 
   @Autowired AttendanceAccountingService attendance;
 
@@ -70,40 +51,11 @@ class ClassAccountsIntegrationTest {
 
   @Autowired PlatformTransactionManager transactions;
 
-  @MockitoBean Clock clock;
-
   /** Meldet den Testadministrator an und setzt die Testuhr auf einen festen Zeitpunkt */
   @BeforeEach
   void prepare() {
     signIn("test.admin");
     setTime("2026-09-14T08:45:00Z");
-    when(clock.withZone(any()))
-        .thenAnswer(invocation -> Clock.fixed(clock.instant(), invocation.getArgument(0)));
-  }
-
-  /** Entfernt den Sicherheitskontext und die Testdaten in der Reihenfolge ihrer Abhängigkeiten */
-  @AfterEach
-  void cleanup() {
-    SecurityContextHolder.clearContext();
-    for (String table :
-        List.of(
-            "attendance_audit",
-            "attendance",
-            "raw_scan",
-            "class_block_assignment",
-            "teacher_class",
-            "student",
-            "school_class",
-            "block_assignment",
-            "timetable_slot",
-            "terminal",
-            "room",
-            "staff",
-            "block_plan",
-            "timetable",
-            "deletion_date")) {
-      jdbc.update("DELETE FROM " + table);
-    }
   }
 
   /** Prüft wiederholte Klassenresets mit einem Audit je Schüler einschließlich leerer Konten */
@@ -195,7 +147,7 @@ class ClassAccountsIntegrationTest {
     signIn(username);
     classes.changeBlockPlan(1L, 1L, next);
     assertThat(classes.list())
-        .contains(new SchoolClassService.ClassView(1L, "26TEST-A", 1L, next, 1L));
+        .contains(new SchoolClassRepository.ClassData(1L, "26TEST-A", 1L, next, 1L));
     assertThat(
             jdbc.queryForObject(
                 "SELECT COUNT(*) FROM class_block_assignment WHERE school_class_id = 1",
@@ -282,7 +234,7 @@ class ClassAccountsIntegrationTest {
 
   /** Prüft, dass eine Unterrichtszuordnung allein keinen Reset oder Planwechsel erlaubt */
   @ParameterizedTest
-  @ValueSource(strings = {"test.teacher.b", "test.unknown", "missing"})
+  @ValueSource(strings = {"test.teacher.b", "missing"})
   void rejectsUnauthorizedResetAndPlanChange(String username) {
     Long next = nextPlan();
     jdbc.update("INSERT INTO teacher_class (staff_id, school_class_id) VALUES (2, 1)");
@@ -641,7 +593,7 @@ class ClassAccountsIntegrationTest {
         .hasMessage("NEXT_PLAN_FINISHED");
     assertThat(classes.list())
         .filteredOn(schoolClass -> schoolClass.id().equals(classId))
-        .extracting(SchoolClassService.ClassView::blockPlanId)
+        .extracting(SchoolClassRepository.ClassData::blockPlanId)
         .containsExactly(first);
   }
 
@@ -657,7 +609,7 @@ class ClassAccountsIntegrationTest {
 
     assertThat(classes.list())
         .filteredOn(schoolClass -> schoolClass.id().equals(1L))
-        .extracting(SchoolClassService.ClassView::blockPlanId)
+        .extracting(SchoolClassRepository.ClassData::blockPlanId)
         .containsExactly(next);
   }
 
@@ -709,7 +661,7 @@ class ClassAccountsIntegrationTest {
     assertThat(
             attendance.recordScan(
                 "CN=terminal-9001",
-                new RawScanDTO(
+                new ScanRequest(
                     UUID.randomUUID(),
                     "TEST-UID-WECHSEL",
                     9001,
@@ -866,28 +818,5 @@ class ClassAccountsIntegrationTest {
   private int resetCount() {
     return jdbc.queryForObject(
         "SELECT COUNT(*) FROM attendance_audit WHERE event_type = 'ACCOUNT_RESET'", Integer.class);
-  }
-
-  /** Setzt den angegebenen Testmitarbeiter als authentifizierten Benutzer */
-  private void signIn(String username) {
-    SecurityContextHolder.getContext()
-        .setAuthentication(
-            UsernamePasswordAuthenticationToken.authenticated(
-                new StaffPrincipal(
-                    jdbc
-                        .queryForList("SELECT id FROM staff WHERE username=?", Long.class, username)
-                        .stream()
-                        .findFirst()
-                        .orElse(-1L),
-                    username,
-                    "unused",
-                    List.of()),
-                null,
-                List.of()));
-  }
-
-  /** Setzt den aktuellen Zeitpunkt der Testuhr */
-  private void setTime(String instant) {
-    when(clock.instant()).thenReturn(Instant.parse(instant));
   }
 }

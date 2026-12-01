@@ -3,12 +3,10 @@ package de.feswiesbaden.attendance.api;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import de.feswiesbaden.attendance.repository.MasterDataRepository.RoomEntry;
 import de.feswiesbaden.attendance.repository.MasterDataRepository.TeacherEntry;
-import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassOptions;
 import de.feswiesbaden.attendance.service.MasterDataService;
-import de.feswiesbaden.attendance.service.SchoolClassService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
@@ -27,32 +25,22 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Stellt die Stammdatenpflege bereit: Räume und Lehrkräfte für Administratoren sowie das Ändern und
- * Löschen von Klassen. Pflichtfelder und Längen prüft die Bean Validation
+ * Stellt die Pflege von Räumen und Lehrkräften für Administratoren bereit. Pflichtfelder und Längen
+ * prüft die Bean Validation. Die Klassenpfade stehen gesammelt im StaffController
  */
 @RestController
 @RequestMapping("/api")
 public class MasterDataController {
   private final MasterDataService masterData;
 
-  private final SchoolClassService classes;
-
-  /** Übernimmt die Services für Räume, Lehrkräfte und Klassen */
-  public MasterDataController(MasterDataService masterData, SchoolClassService classes) {
+  public MasterDataController(MasterDataService masterData) {
     this.masterData = masterData;
-    this.classes = classes;
   }
 
   /** Liefert die ID des angemeldeten Mitarbeiters */
   @GetMapping("/staff-id")
   public Long currentStaffId() {
     return masterData.currentStaffId();
-  }
-
-  /** Liefert Blockpläne und Stundenpläne zur Auswahl beim Anlegen einer Klasse */
-  @GetMapping("/class-options")
-  public ClassOptions options() {
-    return classes.options();
   }
 
   /** Liefert alle Räume mit ihrem Terminal */
@@ -110,20 +98,6 @@ public class MasterDataController {
     masterData.deleteTeacher(id);
   }
 
-  /** Ändert Klassenkürzel und Klassenleitung */
-  @PutMapping("/classes/{id}")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void updateClass(@PathVariable Long id, @Valid @RequestBody ClassUpdate request) {
-    classes.update(id, request.classCode(), request.classTeacherId());
-  }
-
-  /** Löscht eine Klasse ohne Schüler */
-  @DeleteMapping("/classes/{id}")
-  @ResponseStatus(HttpStatus.NO_CONTENT)
-  public void deleteClass(@PathVariable Long id) {
-    classes.delete(id);
-  }
-
   /** Meldet doppelte Werte und noch verwendete Datensätze ohne Angaben aus der Datenbank */
   @ExceptionHandler(DataIntegrityViolationException.class)
   public ResponseEntity<Map<String, String>> conflict() {
@@ -134,13 +108,13 @@ public class MasterDataController {
   public record RoomRequest(@NotBlank @Size(max = 30) String roomNumber) {}
 
   /**
-   * Enthält die Daten einer neuen Lehrkraft. Der Vorname ist optional; das Passwort prüft der
-   * Service
+   * Enthält die Daten einer neuen Lehrkraft. Der Vorname ist optional; der Benutzername darf nur am
+   * Rand Leerzeichen haben, die der Service entfernt. Das Passwort prüft der Service
    */
   public record TeacherRequest(
       @Size(max = 100) String firstName,
       @NotBlank @Size(max = 100) String lastName,
-      @NotBlank @Size(max = 120) String username,
+      @NotBlank @Size(max = 120) @Pattern(regexp = "\\s*\\S+\\s*") String username,
       String password) {}
 
   /**
@@ -156,8 +130,4 @@ public class MasterDataController {
       throw new IllegalArgumentException("UNEXPECTED_FIELD");
     }
   }
-
-  /** Enthält das neue Klassenkürzel und die neue Klassenleitung */
-  public record ClassUpdate(
-      @NotBlank @Size(max = 30) String classCode, @NotNull Long classTeacherId) {}
 }

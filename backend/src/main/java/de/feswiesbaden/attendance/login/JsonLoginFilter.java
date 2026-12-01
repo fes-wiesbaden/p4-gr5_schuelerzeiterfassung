@@ -57,9 +57,10 @@ public class JsonLoginFilter extends UsernamePasswordAuthenticationFilter {
         response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
         return null;
       }
-      String username = body.path("username").textValue();
+      // Gespeicherte Benutzernamen haben nie Leerzeichen am Rand; das Passwort bleibt unverändert
+      String username = body.path("username").textValue().strip();
       String password = body.path("password").textValue();
-      if (username.isBlank()
+      if (username.isEmpty()
           || username.length() > 120
           || password.isEmpty()
           || password.getBytes(StandardCharsets.UTF_8).length > 72) {

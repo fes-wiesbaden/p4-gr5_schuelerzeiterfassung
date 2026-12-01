@@ -1,7 +1,10 @@
 package de.feswiesbaden.attendance.api;
 
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
+import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassData;
+import de.feswiesbaden.attendance.repository.SchoolClassRepository.ClassOptions;
 import de.feswiesbaden.attendance.repository.StudentRepository.RfidAssignment;
+import de.feswiesbaden.attendance.repository.StudentRepository.StudentView;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.CalendarDay;
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.CurrentClass;
@@ -9,9 +12,7 @@ import de.feswiesbaden.attendance.service.AttendanceAccountingService.DailyStude
 import de.feswiesbaden.attendance.service.AttendanceAccountingService.HistoryWeek;
 import de.feswiesbaden.attendance.service.RfidUidService;
 import de.feswiesbaden.attendance.service.SchoolClassService;
-import de.feswiesbaden.attendance.service.SchoolClassService.ClassView;
 import de.feswiesbaden.attendance.service.StudentService;
-import de.feswiesbaden.attendance.service.StudentService.StudentView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
@@ -47,7 +48,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * Stellt angemeldeten Mitarbeitern Klassen, Schüler, Kartenzuordnungen, Tagesanwesenheit und den
- * CSV-Export bereit. Die Rechte prüfen die Services
+ * CSV-Export bereit. Die Rechte und die Klassenangaben prüfen die Services
  */
 @RestController
 @RequestMapping("/api")
@@ -60,7 +61,6 @@ public class StaffController {
 
   private final RfidUidService rfidUids;
 
-  /** Übernimmt die Services für Klassen, Schüler, Karten und Anwesenheit */
   public StaffController(
       SchoolClassService classes,
       StudentService students,
@@ -74,7 +74,7 @@ public class StaffController {
 
   /** Liefert die für den angemeldeten Mitarbeiter sichtbaren Klassen */
   @GetMapping("/classes")
-  public List<ClassView> listClasses() {
+  public List<ClassData> listClasses() {
     return classes.list();
   }
 
@@ -88,6 +88,26 @@ public class StaffController {
             request.classTeacherId(),
             request.blockPlanId(),
             request.timetableId()));
+  }
+
+  /** Liefert Blockpläne und Stundenpläne zur Auswahl beim Anlegen einer Klasse */
+  @GetMapping("/class-options")
+  public ClassOptions classOptions() {
+    return classes.options();
+  }
+
+  /** Ändert Klassenkürzel und Klassenleitung */
+  @PutMapping("/classes/{classId}")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void updateClass(@PathVariable Long classId, @RequestBody ClassUpdate request) {
+    classes.update(classId, request.classCode(), request.classTeacherId());
+  }
+
+  /** Löscht eine Klasse ohne Schüler */
+  @DeleteMapping("/classes/{classId}")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void deleteClass(@PathVariable Long classId) {
+    classes.delete(classId);
   }
 
   /** Setzt die Fehlminutenkonten der Klasse für den erwarteten Blockplan zurück */
@@ -315,6 +335,9 @@ public class StaffController {
   /** Enthält Klassenkürzel, Klassenleitung und die zugehörigen Pläne */
   public record ClassRequest(
       String classCode, Long classTeacherId, Long blockPlanId, Long timetableId) {}
+
+  /** Enthält das neue Klassenkürzel und die neue Klassenleitung */
+  public record ClassUpdate(String classCode, Long classTeacherId) {}
 
   /** Enthält den Blockplan, den der Administrator beim Auslösen des Resets ausgewählt hat */
   public record ResetRequest(@NotNull @Positive Long expectedBlockPlanId) {}

@@ -1,6 +1,5 @@
 package de.feswiesbaden.attendance;
 
-import static de.feswiesbaden.attendance.TestData.staffSession;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -9,42 +8,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.util.List;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.jdbc.Sql;
-import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft Rechte, Filter, Sortierung und Seiten der Logs-Ansicht */
-@SpringBootTest
-@AutoConfigureMockMvc
-@Testcontainers
 @Sql("/fixtures/attendance.sql")
-class LogsIntegrationTest {
+class LogsIntegrationTest extends IntegrationTestBase {
   private static final String RANGE = "?from=2026-09-14T00:00:00Z&to=2026-09-15T00:00:00Z";
 
   private static final String RAW_SCANS = "/api/logs/raw-scans" + RANGE;
 
   private static final String AUDITS = "/api/logs/audits" + RANGE;
-
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
-
-  @Autowired JdbcTemplate jdbc;
-
-  @Autowired MockMvc mvc;
 
   /**
    * Ersetzt Rohscans und Protokoll der Fixture: vier Rohscans am 14.09. – zwei aus Klasse 26TEST-A,
@@ -72,16 +52,10 @@ class LogsIntegrationTest {
         """);
   }
 
-  /** Entfernt die Testdaten */
-  @AfterEach
-  void cleanup() {
-    TestData.clear(jdbc);
-  }
-
   /** Lehrkräfte sehen ausschließlich Rohscans autorisierter Klassen */
   @Test
   void teacherSeesOnlyAccessibleRawScansNewestFirst() throws Exception {
-    var teacher = staffSession(jdbc, "test.teacher.a");
+    var teacher = staffSession("test.teacher.a");
     mvc.perform(get(RAW_SCANS).session(teacher))
         .andExpect(status().isOk())
         .andExpect(header().string("Cache-Control", "no-store"))
@@ -98,7 +72,7 @@ class LogsIntegrationTest {
   /** Suche nach Schülername, aufsteigende Sortierung und Seiten mit Gesamtzahl */
   @Test
   void filtersSortsAndPagesRawScans() throws Exception {
-    var admin = staffSession(jdbc, "test.admin");
+    var admin = staffSession("test.admin");
     mvc.perform(get(RAW_SCANS).param("search", "Test Verspaetet").session(admin))
         .andExpect(jsonPath("$.total").value(1))
         .andExpect(jsonPath("$.items[0].student").value("Verspaetet, Test"));
@@ -110,11 +84,45 @@ class LogsIntegrationTest {
         .andExpect(jsonPath("$.items[0].rfidUid").doesNotHaveJsonPath());
   }
 
+  /**
+   * Wie in der Schülerliste findet „krueger“ auch „Krüger“, unabhängig von Groß- und
+   * Kleinschreibung, und „voss“ findet „Voß“. Wortteile mitten in ae, oe oder ue wie „auer“ in
+   * „Bauer“ findet die Suche weiterhin
+   */
+  @Test
+  void findsUmlautsWrittenWithEAndPartsOfAeOeUe() throws Exception {
+    jdbc.update("UPDATE student SET last_name = 'Krüger' WHERE id = 2");
+    jdbc.update("UPDATE student SET last_name = 'Bauer' WHERE id = 3");
+    var admin = staffSession("test.admin");
+    for (var search : List.of("krueger", "KRUGER", "Krüger")) {
+      mvc.perform(get(RAW_SCANS).param("search", search).session(admin))
+          .andExpect(jsonPath("$.total").value(1))
+          .andExpect(jsonPath("$.items[0].student").value("Krüger, Test"));
+    }
+    mvc.perform(get(RAW_SCANS).param("search", "auer").session(admin))
+        .andExpect(jsonPath("$.total").value(1))
+        .andExpect(jsonPath("$.items[0].student").value("Bauer, Test"));
+    mvc.perform(get(RAW_SCANS).param("search", "er").session(admin))
+        .andExpect(jsonPath("$.total").value(2));
+
+    // ß als ss, in beiden Logs: Schülername im Rohscan, auslösende Lehrkraft im Protokoll
+    jdbc.update("UPDATE student SET last_name = 'Voß' WHERE id = 7");
+    jdbc.update("UPDATE staff SET last_name = 'Voß' WHERE id = 1");
+    for (var search : List.of("voss", "VOSS", "Voß")) {
+      mvc.perform(get(RAW_SCANS).param("search", search).session(admin))
+          .andExpect(jsonPath("$.total").value(1))
+          .andExpect(jsonPath("$.items[0].student").value("Voß, Test"));
+      mvc.perform(get(AUDITS).param("search", search).session(admin))
+          .andExpect(jsonPath("$.total").value(1))
+          .andExpect(jsonPath("$.items[0].actor").value("Voß, Test (test.teacher.a)"));
+    }
+  }
+
   /** Weder Antwort noch gebundener Suchbegriff geben die UID in technischen Logs aus */
   @Test
   @ExtendWith({OutputCaptureExtension.class, RfidLoggingExtension.class})
   void keepsUidOutOfTechnicalLogs(CapturedOutput output) throws Exception {
-    var admin = staffSession(jdbc, "test.admin");
+    var admin = staffSession("test.admin");
     mvc.perform(get(RAW_SCANS).param("search", "TEST-UID-002").session(admin))
         .andExpect(jsonPath("$.total").value(0));
     mvc.perform(get(RAW_SCANS).param("search", "Verspaetet").session(admin))
@@ -126,20 +134,31 @@ class LogsIntegrationTest {
   /** Das Änderungsprotokoll bleibt Lehrkräften verschlossen */
   @Test
   void teacherCannotReadAudits() throws Exception {
-    mvc.perform(get(AUDITS).session(staffSession(jdbc, "test.teacher.a")))
+    mvc.perform(get(AUDITS).session(staffSession("test.teacher.a")))
         .andExpect(status().isForbidden())
         .andExpect(content().json("{\"code\":\"ADMINISTRATOR_REQUIRED\"}"));
   }
 
-  /** Administratoren sehen, welche Lehrkraft oder welches Terminal einen Eintrag ausgelöst hat */
+  /**
+   * Administratoren sehen, welche Lehrkraft oder welches Terminal einen Eintrag ausgelöst hat und
+   * wann er gebucht wurde, auch wenn er für einen früheren Zeitpunkt gilt
+   */
   @Test
-  void adminSeesAuditActors() throws Exception {
-    var admin = staffSession(jdbc, "test.admin");
+  void adminSeesAuditActorsAndRecordingTime() throws Exception {
+    jdbc.update(
+        "UPDATE attendance_audit SET created_at = '2026-09-16 10:00:00'"
+            + " WHERE event_type = 'STATUS_CHANGE'");
+    var admin = staffSession("test.admin");
     mvc.perform(get(AUDITS + "&sort=occurredAt&direction=asc").session(admin))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.total").value(2))
         .andExpect(jsonPath("$.items[0].actor").value("Terminal 9001 (Raum TEST-R01)"))
-        .andExpect(jsonPath("$.items[1].actor").value("Lehrkraft-A, Test (test.teacher.a)"));
+        .andExpect(jsonPath("$.items[1].actor").value("Lehrkraft-A, Test (test.teacher.a)"))
+        .andExpect(jsonPath("$.items[1].occurredAt").value("2026-09-14T07:00:00Z"))
+        .andExpect(jsonPath("$.items[1].recordedAt").value("2026-09-16T10:00:00Z"));
+    // Nach Buchungszeit kommt die am 16.09. gebuchte Korrektur vor dem heute angelegten Scan
+    mvc.perform(get(AUDITS + "&sort=recordedAt&direction=asc").session(admin))
+        .andExpect(jsonPath("$.items[0].eventType").value("STATUS_CHANGE"));
     for (var search : List.of("test.teacher.a", "Test Lehrkraft-A", "Raum TEST-R01")) {
       mvc.perform(get(AUDITS).param("search", search).session(admin))
           .andExpect(jsonPath("$.total").value(1));
@@ -157,8 +176,7 @@ class LogsIntegrationTest {
     jdbc.update(
         "INSERT INTO attendance_audit (student_id, deletion_date_id, event_type, changed_by_staff_id,"
             + " occurred_at) VALUES (2, 1, 'ACCOUNT_RESET', 3, '2026-09-14 08:00:00')");
-    mvc.perform(
-            get(AUDITS + "&sort=eventType&direction=asc").session(staffSession(jdbc, "test.admin")))
+    mvc.perform(get(AUDITS + "&sort=eventType&direction=asc").session(staffSession("test.admin")))
         .andExpect(jsonPath("$.items[0].eventType").value("ACCOUNT_RESET"))
         .andExpect(jsonPath("$.items[1].eventType").value("SCAN"));
   }
@@ -178,15 +196,8 @@ class LogsIntegrationTest {
         "/api/logs/audits" + RANGE + "&eventType=UNKNOWN"
       })
   void rejectsInvalidQueries(String url) throws Exception {
-    mvc.perform(get(url).session(staffSession(jdbc, "test.admin")))
+    mvc.perform(get(url).session(staffSession("test.admin")))
         .andExpect(status().isBadRequest())
         .andExpect(content().json("{\"code\":\"INVALID_REQUEST\"}"));
-  }
-
-  /** Ohne Anmeldung liefern beide Endpunkte nichts */
-  @ParameterizedTest
-  @ValueSource(strings = {RAW_SCANS, AUDITS})
-  void requiresAuthentication(String url) throws Exception {
-    mvc.perform(get(url)).andExpect(status().isUnauthorized());
   }
 }

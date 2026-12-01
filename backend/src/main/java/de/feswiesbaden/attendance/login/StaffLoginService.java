@@ -1,7 +1,8 @@
 package de.feswiesbaden.attendance.login;
 
-import de.feswiesbaden.attendance.entities.Staff;
 import de.feswiesbaden.attendance.enums.Role;
+import de.feswiesbaden.attendance.repository.StaffRepository;
+import de.feswiesbaden.attendance.repository.StaffRepository.StaffAccount;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.security.core.Authentication;
@@ -26,33 +27,37 @@ public class StaffLoginService implements UserDetailsService {
    */
   @Override
   public UserDetails loadUserByUsername(String username) {
-    Staff account =
+    StaffAccount account =
         staff
-            .findByUsername(username)
+            .findAccount(username)
             .orElseThrow(() -> new UsernameNotFoundException("LOGIN_FAILED"));
     return new StaffPrincipal(
-        account.getId(),
-        account.getUsername(),
-        account.getPasswordHash(),
-        List.of(new SimpleGrantedAuthority("ROLE_" + account.getRole().name())));
+        account.id(),
+        account.username(),
+        account.passwordHash(),
+        List.of(new SimpleGrantedAuthority("ROLE_" + account.role().name())));
   }
 
   /** Prüft, ob das an eine Sitzung gebundene Konto noch existiert */
   boolean accountExists(long id) {
-    return staff.existsById(id);
+    return staff.findById(id).isPresent();
   }
 
-  /** Liefert Vor- und Nachnamen sowie die Frontend-Rolle admin oder lehrkraft */
+  /**
+   * Liefert den Anzeigenamen und die Frontend-Rolle admin oder lehrkraft. Ohne Vorname besteht der
+   * Name nur aus dem Nachnamen
+   */
   public AuthUser currentUser(Authentication authentication) {
     StaffPrincipal principal = (StaffPrincipal) authentication.getPrincipal();
-    Staff account =
+    StaffAccount account =
         staff
-            .findById(principal.id())
+            .findAccount(principal.id())
             .orElseThrow(() -> new UsernameNotFoundException("LOGIN_FAILED"));
     return new AuthUser(
-        account.getFirstName() + " " + account.getLastName(),
-        account.getRole() == Role.ADMINISTRATOR ? "admin" : "lehrkraft",
-        principal.draftSession());
+        (account.firstName() + " " + account.lastName()).strip(),
+        account.role() == Role.ADMINISTRATOR ? "admin" : "lehrkraft",
+        // Stundenplan-Entwürfe gibt es nur für die Verwaltung
+        account.role() == Role.ADMINISTRATOR ? principal.draftSession() : null);
   }
 
   /** Name, Frontend-Rolle und Kennung der Anmeldung für Entwürfe im Browser */

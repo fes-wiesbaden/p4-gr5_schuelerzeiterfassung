@@ -135,18 +135,13 @@ public class SchoolClassRepository {
     return key.getKey().longValue();
   }
 
-  /**
-   * Ändert Klassenkürzel und Klassenleitung und liefert die Zahl geänderter Zeilen. Ist der neue
-   * Mitarbeiter keine Lehrkraft, bleibt die Klasse unverändert
-   */
-  public int updateClass(Long classId, String classCode, Long classTeacherId) {
-    return jdbc.update(
-        "UPDATE school_class SET class_code = ?, class_teacher_id = ? WHERE id = ?"
-            + " AND EXISTS (SELECT id FROM staff WHERE id = ? AND role = 'LEHRKRAFT')",
+  /** Ändert Klassenkürzel und Klassenleitung */
+  public void updateClass(Long classId, String classCode, Long classTeacherId) {
+    jdbc.update(
+        "UPDATE school_class SET class_code = ?, class_teacher_id = ? WHERE id = ?",
         classCode,
         classTeacherId,
-        classId,
-        classTeacherId);
+        classId);
   }
 
   /** Löscht eine Klasse ohne Schüler samt Lehr- und Blockzuordnungen */

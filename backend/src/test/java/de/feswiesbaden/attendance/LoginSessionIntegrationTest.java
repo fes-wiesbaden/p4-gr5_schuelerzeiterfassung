@@ -11,6 +11,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
@@ -29,28 +30,18 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.web.embedded.tomcat.TomcatWebServer;
 import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.session.SessionRegistry;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** Prüft Anmeldung, Sitzungen und CSRF-Schutz über HTTP-Anfragen */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Testcontainers
 @ExtendWith(OutputCaptureExtension.class)
-class LoginSessionIntegrationTest {
+class LoginSessionIntegrationTest extends IntegrationTestBase {
   private static final String PASSWORD = " test-only-passwort ";
 
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
-
   @LocalServerPort int port;
-
-  @Autowired JdbcTemplate jdbc;
 
   @Autowired PasswordEncoder encoder;
 
@@ -70,20 +61,19 @@ class LoginSessionIntegrationTest {
       jdbc.update(
           "INSERT INTO staff (first_name, last_name, username, password_hash, role) VALUES ('Test', ?, ?, ?, ?)",
           role,
-          "test." + role.toLowerCase(java.util.Locale.ROOT),
+          "test." + role.toLowerCase(Locale.ROOT),
           hash,
           role);
     }
   }
 
-  /** Beendet alle Testsitzungen und entfernt die Mitarbeiterkonten */
+  /** Beendet alle Testsitzungen; die Konten entfernt die Basisklasse */
   @AfterEach
-  void cleanup() {
+  void expireSessions() {
     for (var session : manager().findSessions()) {
       session.expire();
     }
     assertThat(sessions.getAllPrincipals()).isEmpty();
-    jdbc.update("DELETE FROM staff");
   }
 
   /** Prüft Anmeldung, Cookies und die Ausgabe von Name und Rolle ohne Zugangsdaten */
@@ -96,18 +86,24 @@ class LoginSessionIntegrationTest {
     assertCookie(client.last, "XSRF-TOKEN", false);
     assertThat(client.cookies).doesNotContainKey("SESSION");
     String before = client.csrf();
-    var login = client.login("test." + username, PASSWORD);
+    // Wie beim Anlegen entfernt die Anmeldung Leerzeichen am Rand des Benutzernamens
+    var login = client.login(" test." + username + " ", PASSWORD);
     assertThat(login.statusCode()).isEqualTo(200);
     assertCookie(login, "SESSION", true);
     assertCookie(login, "XSRF-TOKEN", false);
     assertThat(client.csrf()).isNotEqualTo(before);
     assertThat(mapper.readTree(login.body()).properties()).hasSize(3);
-    assertThat(mapper.readTree(login.body()).path("draftSession").asText())
-        .isNotBlank()
-        .isNotEqualTo(client.cookies.get("SESSION"));
+    if (role.equals("admin")) {
+      assertThat(mapper.readTree(login.body()).path("draftSession").asText())
+          .isNotBlank()
+          .isNotEqualTo(client.cookies.get("SESSION"));
+    } else {
+      // Stundenplan-Entwürfe gibt es nur für die Verwaltung
+      assertThat(mapper.readTree(login.body()).path("draftSession").isNull()).isTrue();
+    }
     assertThat(mapper.readTree(login.body()).path("role").asText()).isEqualTo(role);
     assertThat(mapper.readTree(login.body()).path("name").asText())
-        .isEqualTo("Test " + username.toUpperCase(java.util.Locale.ROOT));
+        .isEqualTo("Test " + username.toUpperCase(Locale.ROOT));
     assertThat(client.get("/api/me").body()).isEqualTo(login.body());
     var classes = client.get("/api/classes");
     assertThat(classes.statusCode()).isEqualTo(200);
@@ -308,7 +304,10 @@ class LoginSessionIntegrationTest {
     assertThat(sessions.getAllPrincipals()).isEmpty();
   }
 
-  /** Prüft den öffentlichen Statusendpunkt und den Schutz der übrigen Routen */
+  /**
+   * Prüft den öffentlichen Statusendpunkt und den Schutz der übrigen Routen, auch für die Logs und
+   * für Schreibzugriffe mit gültigem CSRF-Token ohne Anmeldung
+   */
   @Test
   void healthIsPublicAndOtherRoutesStayClosed() throws Exception {
     var client = new Client();
@@ -317,6 +316,13 @@ class LoginSessionIntegrationTest {
     assertThat(client.get("/api/classes").statusCode()).isEqualTo(401);
     assertThat(client.get("/api/classes/1/attendance?date=2026-09-14").statusCode()).isEqualTo(401);
     assertThat(client.get("/api/students").statusCode()).isEqualTo(401);
+    String range = "?from=2026-09-14T00:00:00Z&to=2026-09-15T00:00:00Z";
+    assertThat(client.get("/api/logs/raw-scans" + range).statusCode()).isEqualTo(401);
+    assertThat(client.get("/api/logs/audits" + range).statusCode()).isEqualTo(401);
+    String correction = "/api/students/1/attendance/2026-09-14/status-corrections";
+    String excuse = "{\"status\":\"ENTSCHULDIGT\",\"occurredAt\":\"2026-09-14T05:45:00Z\"}";
+    assertThat(client.post(correction, excuse, "application/json", client.csrf()).statusCode())
+        .isEqualTo(401);
     assertThat(client.get("/actuator/health/liveness").statusCode()).isEqualTo(401);
     var signedIn = authenticated();
     assertThat(signedIn.get("/actuator/env").statusCode()).isEqualTo(403);

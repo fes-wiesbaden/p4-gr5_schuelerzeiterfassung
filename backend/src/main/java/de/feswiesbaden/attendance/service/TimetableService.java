@@ -1,6 +1,6 @@
 package de.feswiesbaden.attendance.service;
 
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.BERLIN;
+import static de.feswiesbaden.attendance.config.TimeConfig.BERLIN;
 
 import de.feswiesbaden.attendance.enums.Weekday;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
@@ -54,9 +54,8 @@ public class TimetableService {
   }
 
   /**
-   * Legt als Administrator einen neuen Stundenplan mit allen Unterrichtszeiten in einer Transaktion
-   * an. Bei einem Fehler entsteht nichts; die Ausnahme nennt die Position der ersten fehlerhaften
-   * Unterrichtszeit.
+   * Legt einen neuen Stundenplan mit allen Unterrichtszeiten an. Bei einem Fehler entsteht nichts;
+   * die Ausnahme nennt die Position der ersten fehlerhaften Unterrichtszeit.
    *
    * <p>Mit classId und validFrom erhält eine bestehende Klasse den neuen Plan ab diesem Tag. Der
    * neue Stundenplan übernimmt dazu alle bisherigen Slotfassungen der Klasse als Kopie, begrenzt
@@ -64,25 +63,21 @@ public class TimetableService {
    * rechnen und zeigen alle früheren Tage unverändert den alten Plan, ohne dass die Abrechnung den
    * Stundenplan je Datum auflösen muss. Mit validUntil gelten die neuen Unterrichtszeiten nur bis
    * einschließlich dieses Tages; danach setzen Kopien des bisherigen Plans wieder ein. Ohne classId
-   * begrenzen validFrom und validUntil nur die neuen Unterrichtszeiten. Der Aufrufer hält die
-   * Sperre der Klasse
+   * begrenzen validFrom und validUntil nur die neuen Unterrichtszeiten. Nur für
+   * TimetableImportService: Der Aufrufer prüft Rechte und Gültigkeitszeitraum, hält die Sperre der
+   * Klasse und die Transaktion
    */
-  @Transactional(isolation = Isolation.SERIALIZABLE)
-  public Long importTimetable(
+  Long importTimetable(
       String name,
       List<ImportSlot> slots,
       Long classId,
       LocalDate validFrom,
       LocalDate validUntil) {
-    authorization.requireAdministrator();
     if (!validName(name)) {
       throw new TimetableImportException("INVALID_TIMETABLE", null);
     }
     if (slots == null || slots.isEmpty() || slots.size() > 80) {
       throw new TimetableImportException("INVALID_TIMETABLE_SLOT", null);
-    }
-    if (validUntil != null && (validFrom == null || validUntil.isBefore(validFrom))) {
-      throw new TimetableImportException("INVALID_TIMETABLE_VALID_FROM", null);
     }
     Long timetableId = timetables.insertTimetable(name.strip());
     var now = berlinNow();

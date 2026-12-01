@@ -1,16 +1,12 @@
 package de.feswiesbaden.attendance;
 
-import static de.feswiesbaden.attendance.TestData.signIn;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.when;
 
 import de.feswiesbaden.attendance.service.BlockPlanService;
 import de.feswiesbaden.attendance.service.DeletionDateService;
 import de.feswiesbaden.attendance.service.RetentionService;
 import de.feswiesbaden.attendance.service.StudentService;
-import java.time.Clock;
-import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -18,34 +14,21 @@ import java.util.Map;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
-import org.testcontainers.containers.MySQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
 
 /**
  * Prüft die Löschdaten der Blockpläne und die fristgerechte Löschung von Rohscans und
  * Anwesenheitsdaten mit MySQL. Das Fixture-Löschdatum ist der 30.06.2027
  */
-@SpringBootTest
-@Testcontainers
 @Sql("/fixtures/attendance.sql")
-class RetentionIntegrationTest {
-  @Container @ServiceConnection static MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.0");
-
-  @Autowired JdbcTemplate jdbc;
+class RetentionIntegrationTest extends IntegrationTestBase {
 
   @Autowired BlockPlanService plans;
 
@@ -55,20 +38,11 @@ class RetentionIntegrationTest {
 
   @Autowired StudentService students;
 
-  @MockitoBean Clock clock;
-
   /** Meldet die Verwaltung an und setzt die Testuhr auf Berliner Mitternacht am Löschtag */
   @BeforeEach
   void prepare() {
-    signIn(jdbc, "test.admin");
-    when(clock.instant()).thenReturn(Instant.parse("2027-06-29T22:00:00Z"));
-  }
-
-  /** Entfernt den Sicherheitskontext und die Testdaten */
-  @AfterEach
-  void cleanup() {
-    SecurityContextHolder.clearContext();
-    TestData.clear(jdbc);
+    signIn("test.admin");
+    setTime("2027-06-29T22:00:00Z");
   }
 
   /**
@@ -183,10 +157,10 @@ class RetentionIntegrationTest {
         "INSERT INTO attendance_audit (student_id, deletion_date_id, event_type, occurred_at)"
             + " VALUES (1, 3, 'ACCOUNT_RESET', '2026-12-31')");
     List<Map<String, Object>> studentRows = jdbc.queryForList("SELECT * FROM student ORDER BY id");
-    when(clock.instant()).thenReturn(Instant.parse("2027-06-29T21:59:59Z"));
+    setTime("2027-06-29T21:59:59Z");
     assertThat(retention.deleteHistory()).isOne();
     assertThat(count("attendance")).isEqualTo(8);
-    when(clock.instant()).thenReturn(Instant.parse("2027-06-29T22:00:00Z"));
+    setTime("2027-06-29T22:00:00Z");
     assertThat(retention.deleteHistory()).isEqualTo(10);
     assertThat(jdbc.queryForList("SELECT id FROM attendance", Long.class)).containsExactly(8L);
     assertThat(jdbc.queryForList("SELECT id FROM attendance_audit", Long.class))
@@ -219,7 +193,7 @@ class RetentionIntegrationTest {
    */
   @Test
   void manualHardDeleteStaysBlockedUntilAutomaticRetentionRemovesTheHistory() {
-    signIn(jdbc, "test.teacher.a");
+    signIn("test.teacher.a");
     Long id = students.create(1L, "Test", "Historie", LocalDate.of(2008, 1, 1));
     jdbc.update(
         "INSERT INTO attendance_audit (student_id, deletion_date_id, event_type, occurred_at)"
@@ -238,7 +212,7 @@ class RetentionIntegrationTest {
                 "SELECT COUNT(*) FROM attendance_audit WHERE student_id = ?", Integer.class, id))
         .isZero();
 
-    signIn(jdbc, "test.teacher.a");
+    signIn("test.teacher.a");
     students.delete(id);
     assertThatThrownBy(() -> students.get(id)).hasMessage("STUDENT_NOT_FOUND");
   }
@@ -251,7 +225,7 @@ class RetentionIntegrationTest {
   /** Legt einen Blockplan nach der gemeinsamen Freigabe beider Testthreads an */
   private Long createTogether(CyclicBarrier barrier, String name, LocalDate endsOn)
       throws Exception {
-    signIn(jdbc, "test.admin");
+    signIn("test.admin");
     barrier.await(10, TimeUnit.SECONDS);
     return plans.create(name, endsOn.minusMonths(1), endsOn);
   }

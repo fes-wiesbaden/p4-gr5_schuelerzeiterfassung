@@ -2,8 +2,8 @@ package de.feswiesbaden.attendance.service;
 
 import de.feswiesbaden.attendance.login.StaffPrincipal;
 import de.feswiesbaden.attendance.repository.SchoolClassRepository;
-import de.feswiesbaden.attendance.repository.StaffAccessRepository;
-import de.feswiesbaden.attendance.repository.StaffAccessRepository.StaffIdentity;
+import de.feswiesbaden.attendance.repository.StaffRepository;
+import de.feswiesbaden.attendance.repository.StaffRepository.StaffIdentity;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -15,11 +15,11 @@ import org.springframework.stereotype.Component;
  */
 @Component
 class StaffAuthorization {
-  private final StaffAccessRepository staff;
+  private final StaffRepository staff;
 
   private final SchoolClassRepository classes;
 
-  StaffAuthorization(StaffAccessRepository staff, SchoolClassRepository classes) {
+  StaffAuthorization(StaffRepository staff, SchoolClassRepository classes) {
     this.staff = staff;
     this.classes = classes;
   }

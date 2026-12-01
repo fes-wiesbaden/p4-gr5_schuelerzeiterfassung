@@ -1,6 +1,6 @@
 package de.feswiesbaden.attendance.service;
 
-import static de.feswiesbaden.attendance.service.AttendanceAccountingService.BERLIN;
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinToday;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.validation.constraints.NotBlank;
@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 public class CodexAssistantService {
   private static final String STAFF_ROUTES =
       "Live-Anwesenheit (live-anwesenheit), Klassen (klassen), Schüler (schueler), "
-          + "Stunden- und Blockplan (planung)";
+          + "Stunden- und Blockplan (planung), CSV-Export (auswertungen), Logs (logs)";
 
   private final StaffAuthorization authorization;
 
@@ -71,7 +71,7 @@ public class CodexAssistantService {
   }
 
   private String prompt(List<Message> messages, String page, boolean admin) throws IOException {
-    var routes = admin ? STAFF_ROUTES + ", Räume (raeume), Personal (personal)" : STAFF_ROUTES;
+    var routes = admin ? STAFF_ROUTES + ", Räume (raeume), Lehrkräfte (personal)" : STAFF_ROUTES;
     return """
         Du heißt Klassenlotse und hilfst bei der Bedienung einer deutschen Schul-Anwesenheitserfassung.
         Verwende keine Werkzeuge. Antworte kurz auf Deutsch und ausschließlich im JSON-Schema.
@@ -85,6 +85,8 @@ public class CodexAssistantService {
         Die Klassenliste öffnet die Schüler einer Klasse. Im Wochenstundenplan wählen Lehrkräfte
         Klasse und Woche; ein Klick auf eine Stunde trägt Unterrichtsausfall für diesen Tag ein.
         Die Verwaltung bearbeitet Stunden- und Blockpläne, Räume, Lehrkräfte und RFID-Zuordnungen.
+        Lehrkräfte sehen die Kartenzuordnungen ihrer Klassen auf der Seite Schüler unter
+        „RFID-Karten deiner Klassen anzeigen“; zuweisen und entfernen darf nur die Verwaltung.
         Ganze Fehltage und die auf 45 Minuten abgerundeten Unterrichtsstunden werden getrennt
         ausgewiesen. Nach einem Kartenscan ist eine Korrektur auf Abwesend gesperrt.
         Für Fragen nach echten Werten, die der Nutzer sehen darf, verwende kind=command mit
@@ -109,7 +111,7 @@ public class CodexAssistantService {
         Klasse: create_class, update_class, delete_class, change_block_plan, reset_accounts.
         Planung: create_timetable, add_slot, update_slot, delete_slot, create_block_plan,
         add_block, assign_block. Räume: create_room, update_room, delete_room.
-        Personal und Karten: create_teacher, update_teacher, delete_teacher, assign_rfid, remove_rfid.
+        Lehrkräfte und Karten: create_teacher, update_teacher, delete_teacher, assign_rfid, remove_rfid.
         Lehrkräfte dürfen ihren eigenen Klassen Schüler hinzufügen und deren Stammdaten bearbeiten
         oder Schüler ohne Historie löschen. Die Klassenleitung kann einen Folgeplan aktivieren.
         Lehrkräfte können Klassen anlegen. Die Verwaltung hat zusätzlich die Verwaltungsaktionen.
@@ -142,7 +144,7 @@ public class CodexAssistantService {
             routes,
             page == null ? "unbekannt" : page,
             admin ? "Verwaltung" : "Lehrkraft",
-            clock.instant().atZone(BERLIN).toLocalDate(),
+            berlinToday(clock),
             mapper.writeValueAsString(messages));
   }
 
