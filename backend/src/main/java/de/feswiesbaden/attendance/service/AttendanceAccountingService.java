@@ -1511,10 +1511,12 @@ public class AttendanceAccountingService {
   }
 
   /**
-   * Lädt und sperrt die Abrechnungsdaten eines geplanten Schülertags. Liefert null bei fehlendem
-   * Schüler, ungeplantem Tag, abgelaufener Aufbewahrungsfrist oder einem Tag vor der Schüleranlage
-   * beziehungsweise am oder vor dem letzten Berliner Resettag. Mit withoutLessons genügt ein Tag im
-   * Plan, dessen Unterricht vollständig ausgefallen ist
+   * Lädt und sperrt die Abrechnungsdaten eines geplanten Schülertags.
+   * Die Sperre verhindert, dass parallele Transaktionen dieselben Daten gleichzeitig ändern.
+   * Liefert null, wenn der Schüler fehlt, der Tag ungeplant ist, die Aufbewahrungsfrist
+   * abgelaufen ist oder der Tag vor der Schüleranlage beziehungsweise am oder vor dem letzten
+   * Berliner Kontenreset-Tag liegt. Mit withoutLessons genügt ein geplanter Blocktag,
+   * dessen Unterricht vollständig ausgefallen ist.
    */
   private Day lockDay(Long studentId, LocalDate date, boolean withoutLessons) {
     var classId = students.findClassId(studentId, false).orElse(null);

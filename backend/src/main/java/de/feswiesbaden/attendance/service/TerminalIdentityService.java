@@ -15,10 +15,10 @@ public class TerminalIdentityService {
   }
 
   /**
-   * Vergleicht die gemeldete Terminalnummer mit dem Zertifikat und liest die Raum-ID. Eine Nummer,
-   * die nicht zum Zertifikat passt, steht im Scan selbst; er wird endgültig abgelehnt
-   * (SCAN_REJECTED). Fehlt nur das Terminal in der Datenbank, hilft ein späterer Versuch
-   * (TERMINAL_NOT_VERIFIED)
+   * nginx prüft das Clientzertifikat beim TLS-Handshake und leitet dessen Subject weiter.
+   * Diese Methode gleicht die gemeldete Terminalnummer mit diesem Subject ab und liest die Raum-ID.
+   * Ein abweichendes Subject führt zur endgültigen Ablehnung (SCAN_REJECTED). Fehlt das Terminal
+   * in der Datenbank, ist ein späterer Versuch möglich (TERMINAL_NOT_VERIFIED).
    */
   @Transactional
   public Long resolveRoom(String verifiedSubject, int terminalId) {
