@@ -161,9 +161,10 @@ final class AttendanceCalculation {
   }
 
   /**
-   * Liefert ABWESEND oder ENTSCHULDIGT, wenn bis through der ganze Unterrichtstag ohne Anwesenheit
-   * versäumt ist. Bleibt ein Teil unentschuldigt, zählt der ganze Tag als unentschuldigt. Sonst
-   * null
+   * Liefert ABWESEND oder ENTSCHULDIGT, wenn bis through der ganze Unterrichtstag versäumt ist.
+   * Bleibt ein Teil unentschuldigt, zählt der ganze Tag als unentschuldigt, aber nur ohne erfasste
+   * Anwesenheit. Ein ganz entschuldigter Tag zählt auch nach einer Anwesenheit als Fehltag, etwa
+   * wenn der Schüler gescannt hat und danach krank nach Hause ging. Sonst null
    */
   static AttendanceStatus fullAbsenceStatus(
       LocalDate date,
@@ -173,7 +174,7 @@ final class AttendanceCalculation {
       LocalDateTime through) {
     if (!lessonsOver(date, slots, through)
         || hasOverlappingSlots(slots)
-        || wasPresent(timeline)
+        || (wasPresent(timeline) && contribution.unexcusedSeconds() > 0)
         || contribution.unexcusedSeconds() + contribution.excusedSeconds()
             != plannedSeconds(slots)) {
       return null;

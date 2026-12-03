@@ -1400,7 +1400,14 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
     mvc.perform(get(week).session(teacher))
         .andExpect(jsonPath("$.days[0].didNotArrive").value(false))
         .andExpect(jsonPath("$.days[0].excusedMinutes").value(180))
+        .andExpect(jsonPath("$.days[0].fullAbsence").value("ENTSCHULDIGT"))
         .andExpect(jsonPath("$.days[0].manualAbsenceMinutes").value(15));
+    // Die händischen Minuten bleiben neben dem entschuldigten Fehltag als unentschuldigt sichtbar
+    mvc.perform(get("/api/students/1").session(teacher))
+        .andExpect(jsonPath("$.excusedDays").value(1))
+        .andExpect(jsonPath("$.excusedPartialMinutes").value(0))
+        .andExpect(jsonPath("$.unexcusedDays").value(0))
+        .andExpect(jsonPath("$.unexcusedPartialMinutes").value(15));
     write(post(RESET), staffSession("test.admin"), "{\"expectedBlockPlanId\":1}")
         .andExpect(status().isOk());
     write(post(path), teacher, "{}").andExpect(status().isConflict());
@@ -1417,9 +1424,18 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.changed").value(true));
     assertAccount(1, 0, 45);
+    mvc.perform(get("/api/students/1").session(teacher))
+        .andExpect(jsonPath("$.excusedDays").value(0))
+        .andExpect(jsonPath("$.excusedHours").value(1))
+        .andExpect(jsonPath("$.excusedPartialMinutes").value(45));
     setTime("2026-09-15T07:00:00Z");
     accounting.closeDueDays();
     assertAccount(1, 0, 180);
+    // Trotz Scan zählt der ganz entschuldigte Tag als Fehltag, seine Minuten nicht mehr als Stunden
+    mvc.perform(get("/api/students/1").session(teacher))
+        .andExpect(jsonPath("$.excusedDays").value(1))
+        .andExpect(jsonPath("$.excusedHours").value(0))
+        .andExpect(jsonPath("$.excusedPartialMinutes").value(0));
   }
 
   /** Ermittelt die Zeiten einer Ganztagsvormerkung aus dem Stundenplan */
