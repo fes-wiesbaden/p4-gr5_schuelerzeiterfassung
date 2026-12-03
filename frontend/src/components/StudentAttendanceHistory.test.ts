@@ -372,3 +372,33 @@ it.each([
     expect(wrapper.get('[role="alert"]').text()).toContain(message)
   }
 )
+
+it('zeigt händische Minuten neben einem entschuldigten Fehltag als unentschuldigt', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-09-15T07:00:00Z'))
+  const week = {
+    startsOn: '2026-09-14',
+    endsOn: '2026-09-20',
+    days: [
+      historyDay({
+        unexcusedMinutes: 15,
+        excusedMinutes: 180,
+        manualAbsenceMinutes: 15,
+        fullAbsence: 'ENTSCHULDIGT'
+      })
+    ]
+  }
+  stubFetch(() => Promise.resolve(Response.json(week)))
+  const wrapper = mount(StudentAttendanceHistory, {
+    props: { studentId: 4 },
+    global: { plugins: [PrimeVue] }
+  })
+
+  await flushPromises()
+  const headers = wrapper.findAll('thead th').map((cell) => cell.text())
+  const cells = wrapper.get('tbody tr').findAll('td')
+  expect(cells[headers.indexOf('Entschuldigt')]?.text()).toBe('1 Tag')
+  expect(cells[headers.indexOf('Unentschuldigt')]?.get('span').text()).toBe(
+    '15 Min.'
+  )
+})

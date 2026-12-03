@@ -72,6 +72,24 @@ class AttendanceCalculationTest {
     assertThat(minutes.excused()).isEqualTo(90);
   }
 
+  @Test
+  void keepsMixedAbsenceAsMinutesWhenPresenceWasRecorded() {
+    var date = LocalDate.of(2026, 9, 14);
+    var change = date.atTime(6, 15);
+    var end = date.atTime(7, 0);
+    var timeline =
+        List.of(
+            statusEvent(1, change, AttendanceStatus.ANWESEND),
+            statusEvent(2, change, AttendanceStatus.ENTSCHULDIGT));
+
+    var minutes = AttendanceCalculation.calculate(date, FIRST_LESSON, timeline, end);
+
+    assertThat(minutes.unexcused()).isEqualTo(45);
+    assertThat(minutes.excused()).isEqualTo(45);
+    assertThat(AttendanceCalculation.fullAbsenceStatus(date, FIRST_LESSON, timeline, minutes, end))
+        .isNull();
+  }
+
   private static Audit statusEvent(long id, LocalDateTime at, AttendanceStatus status) {
     return new Audit(
         id, 1L, 1L, AuditEventType.STATUS_CHANGE, at, status, 0, 0, AttendanceStatus.ABWESEND);

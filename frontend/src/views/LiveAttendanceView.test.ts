@@ -386,6 +386,26 @@ describe('LiveAttendanceView', () => {
     )
   })
 
+  it('zeigt händische Fehlminuten bei einem entschuldigten Fehltag nach einem Scan', async () => {
+    serve(() =>
+      Response.json([
+        {
+          ...day[0],
+          status: 'ENTSCHULDIGT',
+          wasPresent: true,
+          fullAbsence: 'ENTSCHULDIGT',
+          unexcusedMinutes: 15,
+          manualAbsenceMinutes: 15
+        }
+      ])
+    )
+
+    const wrapper = await mountView()
+    const cells = wrapper.get('tbody tr').findAll('td')
+    expect(cells[1]?.text()).toBe('Entschuldigt')
+    expect(cells[2]?.text()).toBe('15 Min. (ganzer Tag entschuldigt)')
+  })
+
   it('meldet eine Statusänderung ohne Wirkung nicht als gespeichert', async () => {
     const wrapper = await mountView()
     fetchMock.mockImplementationOnce(async () =>
