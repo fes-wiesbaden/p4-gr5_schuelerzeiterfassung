@@ -376,6 +376,35 @@ public class AttendanceAccountingService {
         .changed();
   }
 
+  /**
+   * Nimmt alle Entschuldigungen und Vormerkungen des Berliner Tags zurück, etwa nach einem
+   * versehentlich gewählten Tag. Die Protokolle bleiben erhalten; ein Rücknahmeprotokoll blendet
+   * die früheren Entschuldigungen aus und der Tag wird ohne sie neu abgerechnet
+   */
+  @Transactional
+  public boolean revokeExcusals(Long studentId, LocalDate date) {
+    var actor = authorization.currentStaff();
+    requireStudentClassAccess(studentId, actor);
+    // Auch nach einem Ausfall des ganzen Tages bleibt die Entschuldigung so zurücknehmbar
+    var day = lockEditableDay(studentId, date, true);
+    if (!hasExcusals(day.audits(), day.plannedStatuses())) {
+      return false;
+    }
+    boolean planned = !day.plannedStatuses().isEmpty();
+    if (planned) {
+      accounting.deletePlannedStatuses(studentId, date);
+    }
+    // Ohne protokollierte Entschuldigung gibt es vor Unterrichtsbeginn nichts abzurechnen
+    if (day.audits().stream().noneMatch(Audit::excusal)
+        && !lessonsStarted(date, day.slots(), day.now())) {
+      return true;
+    }
+    var change =
+        new Change(
+            AuditEventType.EXCUSAL_REVOCATION, null, null, dayStart(date), actor.id(), null);
+    return reconcile(day.withoutExcusals(), List.of(change), null).changed() || planned;
+  }
+
   private static Change manualAbsenceChange(LocalDate date, Long staffId) {
     return new Change(
         AuditEventType.MANUAL_ABSENCE_MINUTES, null, null, dayStart(date), staffId, null);
@@ -1015,6 +1044,11 @@ public class AttendanceAccountingService {
       boolean lessonsRemaining = !slots.isEmpty() && !lessonsOver(day, slots, now);
       boolean unlocked = day.isAfter(resetDay);
       boolean canPlanStatus = unlocked && !past && lessonsRemaining;
+      // Dieselben Bedingungen wie lockEditableDay für einen auch ganz ausgefallenen Tag
+      boolean canRevokeExcusals =
+          openDay(day, joined, resetDay, lessons, true)
+              && !hasOverlappingSlots(lessons.on(day))
+              && hasExcusals(dayAudits, dayPlans);
       var preview =
           past
               ? List.<PlannedStatusView>of()
@@ -1022,7 +1056,14 @@ public class AttendanceAccountingService {
       if (!past && !elapsedToday) {
         days.add(
             AttendanceHistory.upcoming(
-                day, slots, dayAudits, canPlanStatus, preview, excusals, entries));
+                day,
+                slots,
+                dayAudits,
+                canPlanStatus,
+                preview,
+                excusals,
+                entries,
+                canRevokeExcusals));
         continue;
       }
       // Nach der letzten Stunde ist der heutige Tag wie ein vergangener bearbeitbar. Ein noch
@@ -1042,7 +1083,8 @@ public class AttendanceAccountingService {
               preview,
               fullAbsences.get(day),
               excusals,
-              entries));
+              entries,
+              canRevokeExcusals));
     }
     return new HistoryWeek(weekStart, weekEnd, days);
   }
@@ -1133,13 +1175,14 @@ public class AttendanceAccountingService {
       boolean interim,
       boolean canMarkAbsent,
       List<ManualAbsenceEntry> manualAbsenceEntries,
-      long manualAbsenceLimit) {
+      long manualAbsenceLimit,
+      boolean canRevokeExcusals) {
     /** Ein Tag ohne Unterricht und ohne Buchungen */
     static HistoryDay empty(
         LocalDate date, List<ExcusalView> excusals, List<ManualAbsenceEntry> entries) {
       return new HistoryDay(
           date, null, null, null, false, null, false, false, 0, false, false, List.of(), null,
-          false, false, excusals, 0, false, false, entries, 0);
+          false, false, excusals, 0, false, false, entries, 0, false);
     }
   }
 
@@ -1541,10 +1584,12 @@ public class AttendanceAccountingService {
       return null;
     }
     var lessons = lessons(plan, true);
-    var slots = lessons.on(date);
-    if (slots.isEmpty() && !(withoutLessons && lessons.inBlock(date))) {
+    // Prüft Beitritt und Reset erneut, damit die Wochenansicht dieselbe Regel nutzt
+    if (!openDay(
+        date, berlinDate(account.createdAt()), history.resetDay(), lessons, withoutLessons)) {
       return null;
     }
+    var slots = lessons.on(date);
     var attendance = history.attendances().get(date);
     return new Day(
         plan,
@@ -1556,6 +1601,26 @@ public class AttendanceAccountingService {
         history.dayAudits(attendance),
         accounting.findPlannedStatuses(studentId, date, date, berlinDate(now), true),
         now);
+  }
+
+  /**
+   * Prüft, ob ein Tag für Korrekturen offen ist: ab dem Beitritt, nach dem letzten Kontenreset und
+   * mit stattfindendem Unterricht oder, mit withoutLessons, in einem zugeordneten Block
+   */
+  private static boolean openDay(
+      LocalDate date,
+      LocalDate joined,
+      LocalDate resetDay,
+      ClassLessons lessons,
+      boolean withoutLessons) {
+    return !date.isBefore(joined)
+        && date.isAfter(resetDay)
+        && (!lessons.on(date).isEmpty() || (withoutLessons && lessons.inBlock(date)));
+  }
+
+  /** Prüft, ob ein Tag Entschuldigungen oder Vormerkungen hat, die sich zurücknehmen lassen */
+  private static boolean hasExcusals(List<Audit> audits, List<PlannedStatus> plannedStatuses) {
+    return !plannedStatuses.isEmpty() || audits.stream().anyMatch(Audit::excusal);
   }
 
   private Booking reconcile(Day day, Change change) {
@@ -1648,7 +1713,9 @@ public class AttendanceAccountingService {
   private static List<Audit> projectChanges(Day day, List<Change> changes) {
     var events = new ArrayList<>(day.audits());
     for (var change : changes) {
-      if (change.before() != change.after() || change.excusal() != null) {
+      if (change.before() != change.after()
+          || change.excusal() != null
+          || change.type() == AuditEventType.EXCUSAL_REVOCATION) {
         events.add(audit(day, change, Long.MAX_VALUE, null, 0, 0));
       }
     }
@@ -1739,7 +1806,10 @@ public class AttendanceAccountingService {
     if (audits.stream()
         .anyMatch(
             audit ->
-                audit.type() != AuditEventType.TIMED_EXCUSAL && audit.occurredAt().isAfter(now))) {
+                // Vorgemerkte Entschuldigungen und ihre Rücknahme dürfen in der Zukunft liegen
+                audit.type() != AuditEventType.TIMED_EXCUSAL
+                    && audit.type() != AuditEventType.EXCUSAL_REVOCATION
+                    && audit.occurredAt().isAfter(now))) {
       throw new IllegalStateException("INVALID_ATTENDANCE_HISTORY");
     }
     if (audits.stream()
@@ -1877,6 +1947,20 @@ public class AttendanceAccountingService {
     Day withAccount(Account updated) {
       return new Day(
           plan, updated, date, deletionDateId, slots, attendance, audits, plannedStatuses, now);
+    }
+
+    /** Liefert den Tag ohne seine Entschuldigungen und Vormerkungen, wie nach deren Rücknahme */
+    Day withoutExcusals() {
+      return new Day(
+          plan,
+          account,
+          date,
+          deletionDateId,
+          slots,
+          attendance,
+          Audit.withoutExcusals(audits),
+          List.of(),
+          now);
     }
   }
 

@@ -101,9 +101,7 @@ final class AttendanceCalculation {
 
   /** Prüft, ob der Status zum entschuldigten Minutenkonto beiträgt */
   static boolean excused(AttendanceStatus status) {
-    return status == AttendanceStatus.ENTSCHULDIGT
-        || status == AttendanceStatus.MIT_ATTEST_ENTSCHULDIGT
-        || status == AttendanceStatus.BETRIEBLICH_ENTSCHULDIGT;
+    return status != null && status.excused();
   }
 
   /** Liefert die Statusereignisse nach Ereigniszeit und bei Gleichstand nach Audit-ID sortiert */

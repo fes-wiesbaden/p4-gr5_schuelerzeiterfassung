@@ -1422,6 +1422,187 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
     assertAccount(1, 0, 180);
   }
 
+  /** Eine versehentliche Ganztagsentschuldigung lässt sich zurücknehmen und erneut buchen */
+  @Test
+  void revokesAnExcusedSchoolDayAndAllowsExcusingItAgain() throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    var excuse = "/api/students/1/attendance/2026-09-14/school-day-excuses";
+    var revoke = "/api/students/1/attendance/2026-09-14/excuses";
+    var week = "/api/students/1/attendance/week?date=2026-09-14";
+    assertThat(scan(1, "2026-09-14T05:30:00Z")).isTrue();
+    setTime("2026-09-15T07:00:00Z");
+    accounting.closeDueDays();
+    write(post(excuse), teacher, "{}").andExpect(status().isOk());
+    assertAccount(1, 0, 180);
+    mvc.perform(get(week).session(teacher))
+        .andExpect(jsonPath("$.days[0].canRevokeExcusals").value(true));
+    write(delete(revoke), staffSession("test.teacher.b"), "").andExpect(status().isNotFound());
+    write(delete(revoke), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(true));
+    write(delete(revoke), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(false));
+    assertAccount(1, 0, 0);
+    mvc.perform(get(week).session(teacher))
+        .andExpect(jsonPath("$.days[0].status").doesNotExist())
+        .andExpect(jsonPath("$.days[0].excusedMinutes").value(0))
+        .andExpect(jsonPath("$.days[0].wasPresent").value(true))
+        .andExpect(jsonPath("$.days[0].canRevokeExcusals").value(false));
+    accounting.closeDueDays();
+    assertAccount(1, 0, 0);
+    // Die Rücknahme gilt nur für frühere Entschuldigungen
+    write(post(excuse), teacher, "{}")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(true));
+    assertAccount(1, 0, 180);
+  }
+
+  /** Das Rücksetzen am Ende eines zurückgenommenen Zeitraums wirkt nicht weiter */
+  @Test
+  void revokingAnExcusedPeriodAlsoDropsItsRestoreEvent() throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    var date = "/api/students/1/attendance/2026-09-14/";
+    setTime("2026-09-15T07:00:00Z");
+    accounting.closeDueDays();
+    write(
+            post(date + "status-periods"),
+            teacher,
+            """
+            {"status":"ENTSCHULDIGT","startsAt":"08:00","endsAt":"08:30"}
+            """)
+        .andExpect(status().isOk());
+    assertAccount(1, 150, 30);
+    write(delete(date + "excuses"), teacher, "").andExpect(status().isOk());
+    assertAccount(1, 180, 0);
+    write(
+            post(date + "status-corrections"),
+            teacher,
+            """
+            {"status":"ANWESEND","occurredAt":"2026-09-14T05:30:00Z"}
+            """)
+        .andExpect(status().isOk());
+    assertAccount(1, 0, 0);
+  }
+
+  /** Eine nach der Rücknahme eingetragene Anwesenheit lässt das alte Rücksetzen nicht aufleben */
+  @Test
+  void keepsTheRestoreEventRevokedAfterALaterCorrection() throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    var date = "/api/students/1/attendance/2026-09-14/";
+    setTime("2026-09-15T07:00:00Z");
+    accounting.closeDueDays();
+    write(
+            post(date + "status-periods"),
+            teacher,
+            """
+            {"status":"ENTSCHULDIGT","startsAt":"07:30","endsAt":"09:00"}
+            """)
+        .andExpect(status().isOk());
+    write(delete(date + "excuses"), teacher, "").andExpect(status().isOk());
+    write(
+            post(date + "status-corrections"),
+            teacher,
+            """
+            {"status":"ANWESEND","occurredAt":"2026-09-14T06:00:00Z"}
+            """)
+        .andExpect(status().isOk());
+    assertAccount(1, 30, 0);
+    mvc.perform(get("/api/students/1/attendance/week?date=2026-09-14").session(teacher))
+        .andExpect(jsonPath("$.days[0].unexcusedMinutes").value(30));
+    write(delete(date + "excuses"), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(false));
+    // Eine zweite Rücknahme lässt die von der ersten ausgeblendeten Protokolle ausgeblendet
+    write(
+            post(date + "status-periods"),
+            teacher,
+            """
+            {"status":"ENTSCHULDIGT","startsAt":"09:15","endsAt":"09:30"}
+            """)
+        .andExpect(status().isOk());
+    assertAccount(1, 30, 15);
+    write(delete(date + "excuses"), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(true));
+    assertAccount(1, 30, 0);
+    mvc.perform(get("/api/students/1/attendance/week?date=2026-09-14").session(teacher))
+        .andExpect(jsonPath("$.days[0].unexcusedMinutes").value(30))
+        .andExpect(jsonPath("$.days[0].excusedMinutes").value(0));
+    accounting.closeDueDays();
+    assertAccount(1, 30, 0);
+  }
+
+  /** Nimmt eine befristete Entschuldigung samt entschuldigtem Fehltag zurück */
+  @Test
+  void revokesATimedExcusalAndItsFullDay() throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    setTime("2026-09-15T07:00:00Z");
+    accounting.closeDueDays();
+    assertAccount(1, 180, 0);
+    var request =
+        """
+        {"classId":1,"studentId":1,"date":"2026-09-14","reason":"Arzttermin"}
+        """;
+    write(post(previewExcusal(teacher, request, 180)), teacher, "{}")
+        .andExpect(status().isOk());
+    assertAccount(1, 0, 180);
+    write(delete("/api/students/1/attendance/2026-09-14/excuses"), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(true));
+    assertAccount(1, 180, 0);
+    mvc.perform(get("/api/students/1/attendance/week?date=2026-09-14").session(teacher))
+        .andExpect(jsonPath("$.days[0].excusals.length()").value(0))
+        .andExpect(jsonPath("$.days[0].fullAbsence").value("ABWESEND"));
+    mvc.perform(get("/api/students/1").session(teacher))
+        .andExpect(jsonPath("$.unexcusedDays").value(1))
+        .andExpect(jsonPath("$.excusedDays").value(0));
+  }
+
+  /** Auch nach einem Ausfall des ganzen Tages lässt sich die Entschuldigung zurücknehmen */
+  @Test
+  void revokesTheExcusalOfALaterCancelledDay() throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    var cancellations = "/api/planning/classes/3/lesson-cancellations";
+    var date = "/api/students/8/attendance/2026-09-21/";
+    var week = "/api/students/8/attendance/week?date=2026-09-21";
+    setTime("2026-09-22T07:00:00Z");
+    accounting.closeDueDays();
+    write(post(date + "school-day-excuses"), teacher, "{}").andExpect(status().isOk());
+    assertAccount(8, 0, 180);
+    write(post(cancellations), teacher, "{\"date\":\"2026-09-21\"}").andExpect(status().isOk());
+    assertAccount(8, 0, 0);
+    mvc.perform(get(week).session(teacher))
+        .andExpect(jsonPath("$.days[0].canRevokeExcusals").value(true));
+    write(delete(date + "excuses"), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(true));
+    mvc.perform(get(week).session(teacher))
+        .andExpect(jsonPath("$.days[0].canRevokeExcusals").value(false));
+    // Wird der Ausfall zurückgenommen, zählt der Tag ohne die Entschuldigung
+    write(delete(cancellations + "?date=2026-09-21"), teacher, "").andExpect(status().isOk());
+    assertAccount(8, 180, 0);
+  }
+
+  /** Löscht eine Ganztagsvormerkung, sodass der Tag regulär abgerechnet wird */
+  @Test
+  void revokesAPlannedSchoolDay() throws Exception {
+    setTime("2026-09-14T08:00:00Z");
+    var teacher = staffSession("test.teacher.a");
+    var date = "/api/students/8/attendance/2026-09-21/";
+    write(post(date + "school-day-excuses"), teacher, "{}").andExpect(status().isOk());
+    mvc.perform(get("/api/students/8/attendance/week?date=2026-09-21").session(teacher))
+        .andExpect(jsonPath("$.days[0].canRevokeExcusals").value(true));
+    write(delete(date + "excuses"), teacher, "")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.changed").value(true));
+    mvc.perform(get("/api/students/8/attendance/week?date=2026-09-21").session(teacher))
+        .andExpect(jsonPath("$.days[0].plannedStatuses.length()").value(0));
+    setTime("2026-09-22T07:00:00Z");
+    accounting.closeDueDays();
+    assertAccount(8, 180, 0);
+  }
+
   /** Ermittelt die Zeiten einer Ganztagsvormerkung aus dem Stundenplan */
   @Test
   void plansAWholeUpcomingSchoolDayUsingTheFirstAndLastSlot() throws Exception {

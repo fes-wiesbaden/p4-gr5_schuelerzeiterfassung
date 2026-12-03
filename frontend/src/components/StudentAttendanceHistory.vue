@@ -22,6 +22,7 @@ import {
   loadAttendanceCalendar,
   loadAttendanceWeek,
   removeManualAbsence,
+  revokeExcusals,
   type CalendarDay,
   type HistoryDay,
   type HistoryWeek
@@ -53,7 +54,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ corrected: [] }>()
 
-type DayAction = 'minutes' | 'removeMinutes' | 'excuse' | 'status'
+type DayAction =
+  'minutes' | 'removeMinutes' | 'excuse' | 'revokeExcusals' | 'status'
 
 // new Date('YYYY-MM-DD') liest Mitternacht UTC; in UTC formatiert bleibt der
 // Kalendertag in jeder Zeitzone des Browsers erhalten
@@ -71,7 +73,8 @@ function canSelectDay(entry: HistoryDay) {
     entry.canBookMinutes ||
     entry.manualAbsenceMinutes > 0 ||
     entry.canCorrectStatus ||
-    entry.canPlanStatus
+    entry.canPlanStatus ||
+    entry.canRevokeExcusals
   )
 }
 
@@ -157,6 +160,7 @@ function availableActions(entry: HistoryDay): DayAction[] {
     actions.push('minutes')
   // Auch an einem ganz ausgefallenen Tag lassen sich Minuten wieder entfernen
   if (entry.manualAbsenceMinutes > 0) actions.push('removeMinutes')
+  if (entry.canRevokeExcusals) actions.push('revokeExcusals')
   return actions.length ? actions : ['status']
 }
 
@@ -168,7 +172,8 @@ const actionLabels: Record<DayAction, string> = {
   excuse: 'Offene Fehlzeiten entschuldigen',
   status: 'Status für einen Zeitraum eintragen',
   minutes: 'Fehlminuten hinzufügen',
-  removeMinutes: 'Hinzugefügte Fehlminuten entfernen'
+  removeMinutes: 'Hinzugefügte Fehlminuten entfernen',
+  revokeExcusals: 'Entschuldigungen zurücknehmen'
 }
 
 const futureStatuses = new Set(['ENTSCHULDIGT', 'BETRIEBLICH_ENTSCHULDIGT'])
@@ -205,6 +210,7 @@ const crossesNow = computed(() => {
 const submitLabel = computed(() => {
   if (action.value === 'minutes') return 'Fehlminuten hinzufügen'
   if (action.value === 'removeMinutes') return 'Fehlminuten entfernen'
+  if (action.value === 'revokeExcusals') return 'Entschuldigungen zurücknehmen'
   if (action.value === 'excuse') return 'Entschuldigen'
   if (wholeSchoolDay.value) {
     return planningStatus.value
@@ -214,7 +220,8 @@ const submitLabel = computed(() => {
   return planningStatus.value ? 'Status vormerken' : 'Status speichern'
 })
 const submitSeverity = computed(() => {
-  if (action.value === 'removeMinutes') return 'danger'
+  if (action.value === 'removeMinutes' || action.value === 'revokeExcusals')
+    return 'danger'
   if (action.value === 'excuse') return 'success'
   return action.value === 'status' && wholeSchoolDay.value
     ? 'success'
@@ -471,6 +478,19 @@ async function submitDay() {
       return
     success = `Hinzugefügte Fehlminuten am ${formatDay(entry.date)} entfernt.`
     send = () => removeManualAbsence(id, entry.date)
+  } else if (action.value === 'revokeExcusals') {
+    if (!entry.canRevokeExcusals) return
+    if (
+      !(await confirmAction({
+        title: 'Entschuldigungen zurücknehmen?',
+        message: `Alle Entschuldigungen und Vormerkungen am ${formatDay(entry.date)} werden zurückgenommen. Der Tag wird danach ohne sie neu berechnet.`,
+        confirmLabel: 'Zurücknehmen',
+        danger: true
+      }))
+    )
+      return
+    success = `Entschuldigungen am ${formatDay(entry.date)} zurückgenommen.`
+    send = () => revokeExcusals(id, entry.date)
   } else if (action.value === 'excuse') {
     if (!entry.canExcuseOpenAbsences) return
     if (
@@ -864,6 +884,15 @@ async function submitDay() {
               <p v-else-if="action === 'removeMinutes'" class="form-note">
                 Entfernt die {{ day.manualAbsenceMinutes }} von Hand
                 hinzugefügten Fehlminuten dieses Tages.
+              </p>
+              <p v-else-if="action === 'revokeExcusals'" class="form-note">
+                Für versehentlich entschuldigte Tage. Danach kannst du den Tag
+                neu entschuldigen.
+                <template v-if="day.unexcusedMinutes !== null">
+                  Scans, die das Terminal während der Entschuldigung abgewiesen
+                  hat, sind nicht gespeichert – trag die Anwesenheit danach bei
+                  Bedarf selbst ein.
+                </template>
               </p>
               <p v-else-if="action === 'excuse'" class="form-note">
                 Entschuldigt alle noch unentschuldigten Fehlminuten dieses

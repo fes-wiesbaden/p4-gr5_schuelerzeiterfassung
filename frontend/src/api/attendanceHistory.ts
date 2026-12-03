@@ -40,6 +40,8 @@ export interface HistoryDay {
   // Noch zulässige händische Fehlminuten: geplanter Unterricht abzüglich der
   // bereits berechneten und händischen Fehlminuten
   manualAbsenceLimit: number
+  // Der Tag hat Entschuldigungen oder Vormerkungen, die sich zurücknehmen lassen
+  canRevokeExcusals: boolean
 }
 
 export interface HistoryWeek {
@@ -102,6 +104,13 @@ export function correctStatusPeriod(
 export function removeManualAbsence(studentId: number, date: string) {
   return changeData(
     `/api/students/${studentId}/attendance/${date}/manual-absence-minutes`,
+    'DELETE'
+  )
+}
+
+export function revokeExcusals(studentId: number, date: string) {
+  return changeData(
+    `/api/students/${studentId}/attendance/${date}/excuses`,
     'DELETE'
   )
 }

@@ -11,11 +11,15 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
@@ -213,13 +217,14 @@ public class AttendanceAccountingRepository {
 
   /** Lädt die Änderungsprotokolle eines Schülers, bei Bedarf mit Sperre */
   public List<Audit> findAudits(Long studentId, boolean lock) {
-    return jdbc.query(
+    return Audit.withoutRevokedExcusals(
+        jdbc.query(
         "SELECT"
             + AUDIT_COLUMNS
             + " FROM attendance_audit h WHERE h.student_id = ? ORDER BY h.occurred_at, h.id"
             + (lock ? " FOR UPDATE" : ""),
         (row, index) -> audit(row),
-        studentId);
+        studentId));
   }
 
   /** Liest aufbewahrte Audits einer Klasse nach Datum und Schüler gruppiert */
@@ -244,6 +249,8 @@ public class AttendanceAccountingRepository {
                 .computeIfAbsent(rows.getLong("student_id"), id -> new ArrayList<>())
                 .add(audit(rows));
           }
+          days.values()
+              .forEach(day -> day.replaceAll((id, audits) -> Audit.withoutRevokedExcusals(audits)));
           return days;
         },
         classId,
@@ -272,6 +279,7 @@ public class AttendanceAccountingRepository {
                     rows.getObject("attendance_date", LocalDate.class), date -> new ArrayList<>())
                 .add(audit(rows));
           }
+          days.replaceAll((date, audits) -> Audit.withoutRevokedExcusals(audits));
           return days;
         },
         studentId,
@@ -318,6 +326,14 @@ public class AttendanceAccountingRepository {
         rows ->
             rows.next() ? Optional.of(rows.getObject(1, LocalDateTime.class)) : Optional.empty(),
         studentId);
+  }
+
+  /** Löscht die Vormerkungen eines Schülers für einen Berliner Tag */
+  public void deletePlannedStatuses(Long studentId, LocalDate date) {
+    jdbc.update(
+        "DELETE FROM planned_attendance_status WHERE student_id = ? AND attendance_date = ?",
+        studentId,
+        date);
   }
 
   /** Liest ein Audit mit Statuswechsel und beiden Minutendeltas */
@@ -718,6 +734,90 @@ public class AttendanceAccountingRepository {
           unexcusedDelta,
           excusedDelta,
           oldStatus);
+    }
+
+    /**
+     * Blendet Entschuldigungen aus, die ein späteres Rücknahmeprotokoll desselben Tages aufhebt.
+     * Sie behalten ihre Minutendeltas, damit die gebuchten Summen stimmen. Die Rücknahmen eines
+     * Tages wirken nacheinander, jede nur auf die Protokolle vor ihr, wie beim Buchen berechnet
+     */
+    static List<Audit> withoutRevokedExcusals(List<Audit> audits) {
+      var revoked = new HashSet<Long>();
+      var days =
+          audits.stream()
+              .filter(audit -> audit.attendanceId() != null)
+              .collect(Collectors.groupingBy(Audit::attendanceId));
+      for (var day : days.values()) {
+        var revocations =
+            day.stream()
+                .filter(audit -> audit.type() == AuditEventType.EXCUSAL_REVOCATION)
+                .map(Audit::id)
+                .sorted()
+                .toList();
+        for (var revocation : revocations) {
+          revoked.addAll(revokedIds(day, revocation, revoked));
+        }
+      }
+      return revoked.isEmpty() ? audits : revoke(audits, revoked);
+    }
+
+    /** Blendet alle Entschuldigungen der bereits geladenen Protokolle eines Tages aus */
+    public static List<Audit> withoutExcusals(List<Audit> dayAudits) {
+      return revoke(dayAudits, revokedIds(dayAudits, Long.MAX_VALUE, Set.of()));
+    }
+
+    /** Ersetzt die zurückgenommenen Protokolle durch ihre ausgeblendete Fassung */
+    private static List<Audit> revoke(List<Audit> audits, Set<Long> revoked) {
+      return audits.stream()
+          .map(audit -> revoked.contains(audit.id()) ? audit.revoked() : audit)
+          .toList();
+    }
+
+    /**
+     * Liefert die IDs der Tagesprotokolle vor der Rücknahme, die eine Entschuldigung setzen oder
+     * nach ihrem Wegfall nichts mehr ändern, etwa das Rücksetzen am Ende eines entschuldigten
+     * Zeitraums. Bereits zurückgenommene Protokolle zählen nicht mit. Eine bewusste Korrektur wie
+     * ENTSCHULDIGT zu ANWESEND bleibt bestehen
+     */
+    private static Set<Long> revokedIds(
+        List<Audit> dayAudits, long revocation, Set<Long> alreadyRevoked) {
+      var revoked = new HashSet<Long>();
+      var status = AttendanceStatus.ABWESEND;
+      var events =
+          dayAudits.stream()
+              .filter(
+                  audit ->
+                      audit.id() < revocation
+                          && !alreadyRevoked.contains(audit.id())
+                          && (audit.status() != null || audit.excusalEndsAt() != null))
+              .sorted(Comparator.comparing(Audit::occurredAt).thenComparing(Audit::id))
+              .toList();
+      for (var audit : events) {
+        boolean restoresExcusal =
+            audit.oldStatus() != null && audit.oldStatus().excused() && audit.status() == status;
+        if (audit.excusal() || restoresExcusal) {
+          revoked.add(audit.id());
+        } else if (audit.status() != null) {
+          status = audit.status();
+        }
+      }
+      return revoked;
+    }
+
+    /** Prüft, ob das Protokoll per Statuswechsel oder befristet entschuldigt */
+    public boolean excusal() {
+      return excusalEndsAt != null
+          || (type == AuditEventType.STATUS_CHANGE && status != null && status.excused());
+    }
+
+    /**
+     * Behält von einer zurückgenommenen Entschuldigung nur die gebuchten Minutendeltas. Status und
+     * Vorstatus entfallen gemeinsam, da ein Statuswechsel immer beide setzt
+     */
+    private Audit revoked() {
+      return new Audit(
+          id, attendanceId, deletionDateId, type, occurredAt, null, unexcusedDelta, excusedDelta,
+          null);
     }
   }
 }

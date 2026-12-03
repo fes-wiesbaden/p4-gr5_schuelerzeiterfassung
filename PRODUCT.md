@@ -30,6 +30,8 @@ Für die Demo arbeitet der Assistent in einer eigenen Codex-Sitzung mit einem ex
 
 Klassenlotse entschuldigt einen Unterrichtszeitraum von heute oder einem vergangenen Tag, einen ganzen Schultag oder mit Attest mehrere Schultage. Ein optionaler Grund erscheint in der Wochenhistorie. Ganztägige Entschuldigungen sind auch als Vormerkung möglich.
 
+Wurde versehentlich der falsche Tag entschuldigt, nimmt die Lehrkraft in der Wochenhistorie alle Entschuldigungen und Vormerkungen dieses Tages auf einmal zurück. Der Tag wird danach ohne sie neu berechnet und lässt sich erneut entschuldigen. Scans, die das Terminal während einer Entschuldigung abgewiesen hat, sind nicht gespeichert; die Anwesenheit trägt die Lehrkraft in diesem Fall selbst nach.
+
 Die Verwaltung kann außerdem einen Stundenplan aus einem Foto oder Screenshot auslesen lassen. Klassenlotse fragt danach die Klasse und den Gültigkeitszeitraum ab und öffnet einen Entwurf; angelegt wird erst nach dessen Bestätigung.
 
 Wird ein gültiger RFID-Scan nachgeliefert, zählt seine ursprüngliche Uhrzeit. Der Anwesenheitsdienst berechnet die betroffenen entschuldigten und unentschuldigten Minuten erneut.

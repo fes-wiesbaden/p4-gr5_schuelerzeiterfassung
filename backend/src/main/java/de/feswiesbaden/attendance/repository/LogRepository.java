@@ -34,8 +34,8 @@ public class LogRepository {
           // Alphabetisch nach den Anzeigenamen der Logs-Ansicht
           "eventType",
           """
-              FIELD(a.event_type, 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'SCAN',
-                    'STATUS_CHANGE', 'DAILY_CLOSE', 'LESSON_CANCELLATION', 'TIMED_EXCUSAL')
+              FIELD(a.event_type, 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'EXCUSAL_REVOCATION',
+                    'SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'LESSON_CANCELLATION', 'TIMED_EXCUSAL')
               """,
           "student",
           "student_name",
