@@ -395,7 +395,10 @@ it('zeigt händische Minuten neben einem entschuldigten Fehltag als unentschuldi
   })
 
   await flushPromises()
-  const cells = wrapper.findAll('tbody tr td').map((cell) => cell.text())
-  expect(cells).toContain('1 Tag')
-  expect(cells.some((cell) => cell.startsWith('15 Min.'))).toBe(true)
+  const headers = wrapper.findAll('thead th').map((cell) => cell.text())
+  const cells = wrapper.get('tbody tr').findAll('td')
+  expect(cells[headers.indexOf('Entschuldigt')]?.text()).toBe('1 Tag')
+  expect(cells[headers.indexOf('Unentschuldigt')]?.get('span').text()).toBe(
+    '15 Min.'
+  )
 })

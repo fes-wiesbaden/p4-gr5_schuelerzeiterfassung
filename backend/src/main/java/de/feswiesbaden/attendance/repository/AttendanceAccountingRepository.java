@@ -662,13 +662,6 @@ public class AttendanceAccountingRepository {
   public record FullDay(AttendanceStatus status, int unexcusedMinutes, int excusedMinutes) {
     public static final FullDay NONE = new FullDay(null, 0, 0);
 
-    /** Händische Minuten sind unentschuldigt und gehen nur in einem unentschuldigten Fehltag auf */
-    public FullDay includingManualMinutes(long minutes) {
-      return status != AttendanceStatus.ABWESEND || minutes == 0
-          ? this
-          : new FullDay(status, Math.toIntExact(unexcusedMinutes + minutes), excusedMinutes);
-    }
-
     public int unexcusedDays() {
       return status == AttendanceStatus.ABWESEND ? 1 : 0;
     }

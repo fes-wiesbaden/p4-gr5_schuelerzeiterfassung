@@ -921,7 +921,9 @@ public class AttendanceAccountingService {
     long manual = manualAbsenceMinutes(dayAudits);
     var status = statusAt(timeline, now);
     boolean present = wasPresent(dayAudits);
-    if (status == AttendanceStatus.ABWESEND) {
+    if (full == AttendanceStatus.ENTSCHULDIGT && !excused(status)) {
+      status = displayedExcusal(timeline, slots, date, now, full);
+    } else if (status == AttendanceStatus.ABWESEND) {
       status =
           present ? AttendanceStatus.ANWESEND : displayedExcusal(timeline, slots, date, now, full);
     }
@@ -1579,12 +1581,12 @@ public class AttendanceAccountingService {
     int unexcusedDelta;
     int excusedDelta;
     if (manual == null) {
-      full = fullDay(day, timeline, target, day.now()).includingManualMinutes(manualMinutes);
+      full = includingManualMinutes(fullDay(day, timeline, target, day.now()), manualMinutes);
       unexcusedDelta =
           Math.toIntExact(target.unexcused() + manualMinutes - bookedUnexcused(day.audits()));
       excusedDelta = Math.toIntExact(target.excused() - bookedExcused(day.audits()));
     } else {
-      full = previous.includingManualMinutes(manual.minutes());
+      full = includingManualMinutes(previous, manual.minutes());
       unexcusedDelta = manual.minutes();
       excusedDelta = 0;
     }
@@ -1632,6 +1634,14 @@ public class AttendanceAccountingService {
       accounting.updateFullDay(account.id(), attendanceId, previous, full);
     }
     return new Booking(account, true);
+  }
+
+  /** Händische Minuten sind unentschuldigt und gehen nur in einem unentschuldigten Fehltag auf */
+  private static FullDay includingManualMinutes(FullDay day, long minutes) {
+    return day.status() != AttendanceStatus.ABWESEND || minutes == 0
+        ? day
+        : new FullDay(
+            day.status(), Math.toIntExact(day.unexcusedMinutes() + minutes), day.excusedMinutes());
   }
 
   private static FullDay fullDay(

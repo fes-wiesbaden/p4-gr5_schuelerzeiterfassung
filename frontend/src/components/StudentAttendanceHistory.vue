@@ -304,10 +304,10 @@ function formatTotal(entry: HistoryDay) {
 // Händische Minuten an einem entschuldigten Fehltag bleiben als unentschuldigt sichtbar
 function formatPart(
   entry: HistoryDay,
-  fullAbsence: 'ABWESEND' | 'ENTSCHULDIGT',
+  columnStatus: 'ABWESEND' | 'ENTSCHULDIGT',
   value: number | null
 ) {
-  if (entry.fullAbsence === fullAbsence) return '1 Tag'
+  if (entry.fullAbsence === columnStatus) return '1 Tag'
   if (entry.fullAbsence === 'ABWESEND' || (entry.fullAbsence && !value))
     return '—'
   return formatMinutes(value)
