@@ -1,7 +1,9 @@
 package de.feswiesbaden.attendance.repository;
 
+import java.sql.Statement;
 import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -44,9 +46,19 @@ public class MasterDataRepository {
                 row.getObject("terminal_id", Integer.class)));
   }
 
-  /** Legt einen Raum an */
-  public void insertRoom(String roomNumber) {
-    jdbc.update("INSERT INTO room (room_number) VALUES (?)", roomNumber);
+  /** Legt einen Raum an und liefert seine ID */
+  public Long insertRoom(String roomNumber) {
+    var key = new GeneratedKeyHolder();
+    jdbc.update(
+        connection -> {
+          var insert =
+              connection.prepareStatement(
+                  "INSERT INTO room (room_number) VALUES (?)", Statement.RETURN_GENERATED_KEYS);
+          insert.setString(1, roomNumber);
+          return insert;
+        },
+        key);
+    return key.getKey().longValue();
   }
 
   /** Ändert die Raumnummer */

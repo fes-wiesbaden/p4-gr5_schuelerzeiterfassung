@@ -139,14 +139,14 @@ Stammdaten der Unterrichtsräume.
 
 ### `terminal`
 
-Ein Terminal gehört dauerhaft genau einem Raum; ein Raum besitzt höchstens
-ein Terminal. Ein Terminal hat keine feste Klassenbeziehung, weil die Klasse
-aus Raum, Scanzeit und Planung folgt.
+Ein Terminal kann einem Raum zugeordnet sein. Jeder Raum hat höchstens ein
+Terminal. Ohne Raumzuordnung kann ein Terminal keine Anwesenheiten buchen.
+Die Klasse ergibt sich aus Raum, Scanzeit und Planung.
 
 | Column        | MySQL type | Rules | Example |
 |---------------| --- | --- | --- |
 | `terminal_id` | `INT` | primary key | `3` |
-| `room_id`     | `BIGINT` | not null, unique, foreign key to `room.id` | `2` |
+| `room_id`     | `BIGINT` | nullable, unique, foreign key to `room.id` (V13) | `2` |
 | `created_at`  | `DATETIME` | not null, UTC | `2026-09-01 06:10:00` |
 | `changed_at`  | `DATETIME` | not null, UTC | `2026-09-01 06:10:00` |
 

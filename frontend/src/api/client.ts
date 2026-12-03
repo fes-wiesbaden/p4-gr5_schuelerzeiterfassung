@@ -81,6 +81,8 @@ export function getJson(url: string, signal?: AbortSignal): Promise<Response> {
 // fehlt bewusst: Was nicht gefunden wurde, nennt jede Aufrufstelle selbst
 export const API_ERRORS: Record<string, string> = {
   INVALID_REQUEST: 'Die Eingaben sind unvollständig oder ungültig.',
+  INVALID_TERMINAL_NUMBER:
+    'Gib eine Terminalnummer zwischen 1 und 2147483647 ein.',
   ADMINISTRATOR_REQUIRED: 'Diese Aktion ist der Verwaltung vorbehalten.',
   CLASS_MANAGEMENT_DENIED: 'Das darf nur die Klassenleitung dieser Klasse.',
   CLASS_TEACHER_ASSIGNMENT_DENIED:

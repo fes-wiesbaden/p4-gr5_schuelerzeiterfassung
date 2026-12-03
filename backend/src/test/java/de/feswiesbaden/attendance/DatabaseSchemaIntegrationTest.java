@@ -118,12 +118,13 @@ class DatabaseSchemaIntegrationTest extends IntegrationTestBase {
     assertThat(rowsOf(table)).isEqualTo(before);
   }
 
-  /** Prüft, dass MySQL ein Terminal ohne Raum ablehnt */
+  /** Prüft, dass Terminals ohne Raum gespeichert bleiben und ihre Audits behalten */
   @Test
-  void terminalRequiresRoom() {
-    assertThatThrownBy(
-            () -> jdbc.update("UPDATE terminal SET room_id = NULL WHERE terminal_id = 9001"))
-        .isInstanceOf(DataIntegrityViolationException.class);
+  void terminalsCanBeDetachedWithoutChangingTheirAudits() {
+    var before = rowsOf("attendance_audit");
+    assertThat(jdbc.update("UPDATE terminal SET room_id = NULL WHERE terminal_id IN (9001, 9002)"))
+        .isEqualTo(2);
+    assertThat(rowsOf("attendance_audit")).isEqualTo(before);
   }
 
   /** Prüft den Löschschutz für Datensätze mit bestehenden Verweisen */

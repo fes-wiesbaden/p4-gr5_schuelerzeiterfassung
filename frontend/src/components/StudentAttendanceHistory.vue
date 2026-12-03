@@ -307,14 +307,16 @@ function formatTotal(entry: HistoryDay) {
   return formatMinutes(entry.unexcusedMinutes + entry.excusedMinutes)
 }
 
-// Ein ganzer Fehltag zählt als „1 Tag“ in der Spalte seiner Art, sonst die Minuten
+// Ein ganzer Fehltag zählt als „1 Tag“ in der Spalte seiner Art, sonst die Minuten.
+// Händische Minuten an einem entschuldigten Fehltag bleiben als unentschuldigt sichtbar
 function formatPart(
   entry: HistoryDay,
-  fullAbsence: 'ABWESEND' | 'ENTSCHULDIGT',
+  columnStatus: 'ABWESEND' | 'ENTSCHULDIGT',
   value: number | null
 ) {
-  if (entry.fullAbsence)
-    return entry.fullAbsence === fullAbsence ? '1 Tag' : '—'
+  if (entry.fullAbsence === columnStatus) return '1 Tag'
+  if (entry.fullAbsence === 'ABWESEND' || (entry.fullAbsence && !value))
+    return '—'
   return formatMinutes(value)
 }
 

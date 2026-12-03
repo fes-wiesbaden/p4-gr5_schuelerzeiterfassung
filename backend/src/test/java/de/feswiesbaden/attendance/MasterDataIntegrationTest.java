@@ -318,6 +318,67 @@ class MasterDataIntegrationTest extends IntegrationTestBase {
         .andExpect(jsonPath(entry).isEmpty());
   }
 
+  /** Prüft Anlegen, Verschieben, Ersetzen und Lösen der Terminalzuordnung über das Raumformular */
+  @Test
+  void adminManagesTerminalAssignmentsThroughRoomRequests() throws Exception {
+    var admin = staffSession("test.admin");
+    var teacher = staffSession("test.teacher.b");
+    String newRoom =
+        """
+        {"roomNumber":"A104","terminalId":"9003"}
+        """;
+    write(post("/api/rooms"), admin, newRoom).andExpect(status().isCreated());
+
+    long id = jdbc.queryForObject("SELECT id FROM room WHERE room_number = 'A104'", Long.class);
+    String item = "/api/rooms/" + id;
+    String move =
+        """
+        {"roomNumber":"A104","terminalId":"9001"}
+        """;
+    assertThat(
+            jdbc.queryForObject("SELECT room_id FROM terminal WHERE terminal_id=9003", Long.class))
+        .isEqualTo(id);
+    write(put(item), teacher, move).andExpect(status().isForbidden());
+    write(
+            put(item),
+            admin,
+            """
+        {"roomNumber":"A104","terminalId":"2147483648"}
+        """)
+        .andExpect(status().isBadRequest());
+    write(
+            put(item),
+            admin,
+            """
+        {"roomNumber":"TEST-R02","terminalId":"9001"}
+        """)
+        .andExpect(status().isConflict());
+    assertThat(
+            jdbc.queryForObject("SELECT room_id FROM terminal WHERE terminal_id=9001", Long.class))
+        .isEqualTo(1L);
+    assertThat(
+            jdbc.queryForObject("SELECT room_id FROM terminal WHERE terminal_id=9003", Long.class))
+        .isEqualTo(id);
+
+    write(put(item), admin, move).andExpect(status().isNoContent());
+    mvc.perform(get("/api/rooms").session(admin))
+        .andExpect(jsonPath("$[?(@.roomNumber=='A104')].terminalId", contains(9001)));
+    assertThat(
+            jdbc.queryForObject("SELECT room_id FROM terminal WHERE terminal_id=9003", Long.class))
+        .isNull();
+
+    write(
+            put(item),
+            admin,
+            """
+        {"roomNumber":"A104","terminalId":""}
+        """)
+        .andExpect(status().isNoContent());
+    assertThat(
+            jdbc.queryForObject("SELECT room_id FROM terminal WHERE terminal_id=9001", Long.class))
+        .isNull();
+  }
+
   /** Eine leere Klasse lässt sich löschen; ihre Pläne und Blöcke bleiben erhalten */
   @Test
   void adminManagesEmptyClassAndKeepsPlansAndBlocksWhenDeletingIt() throws Exception {

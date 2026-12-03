@@ -47,6 +47,22 @@ function label(row: Row) {
           required
         />
       </label>
+      <label>
+        Terminalnummer
+        <InputText
+          name="terminalId"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]{0,10}"
+          maxlength="10"
+          :default-value="row?.terminalId?.toString() ?? ''"
+          aria-describedby="terminal-assignment-help"
+        />
+        <small id="terminal-assignment-help">
+          Leer lassen, um die Zuordnung zu entfernen. Eine bereits vergebene
+          Terminalnummer wird in diesen Raum verschoben.
+        </small>
+      </label>
     </template>
   </MasterDataList>
 </template>

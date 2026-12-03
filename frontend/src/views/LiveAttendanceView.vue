@@ -185,7 +185,7 @@ function canChoose(entry: DailyStudent, status: AttendanceStatus) {
 }
 
 function partialMinutes(row: AttendanceRow) {
-  return row.fullAbsence ? 0 : row.unexcusedMinutes
+  return row.fullAbsence === 'ABWESEND' ? 0 : row.unexcusedMinutes
 }
 
 function clearDrafts() {
@@ -583,7 +583,10 @@ onUnmounted(() => {
               </small>
             </span>
             <span v-else-if="row.fullAbsence === 'ENTSCHULDIGT'">
-              Keine (ganzer Tag entschuldigt)
+              {{
+                row.unexcusedMinutes ? `${row.unexcusedMinutes} Min.` : 'Keine'
+              }}
+              (ganzer Tag entschuldigt)
             </span>
             <span v-else-if="partialMinutes(row)">
               {{ partialMinutes(row) }} Min.

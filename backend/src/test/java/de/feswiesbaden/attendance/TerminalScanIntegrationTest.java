@@ -259,6 +259,17 @@ class TerminalScanIntegrationTest extends IntegrationTestBase {
         .doesNotContain("TEST-UID-001");
   }
 
+  /** Ein gespeichertes Terminal ohne Raum kann selbst mit gültigem Zertifikat nicht buchen */
+  @Test
+  void rejectsUnassignedTerminalDespiteValidCertificate() throws Exception {
+    jdbc.update("UPDATE terminal SET room_id = NULL WHERE terminal_id = ?", TERMINAL_NUMBER);
+    var response = send(terminal, scanRequest(UUID.randomUUID()));
+    assertThat(response.statusCode()).isEqualTo(403);
+    assertThat(response.body()).isEqualTo(NOT_VERIFIED);
+    assertThat(rawCount()).isZero();
+    assertNoBooking();
+  }
+
   /**
    * Prüft die neutrale Ablehnung statt eines technischen Fehlers, wenn eine Blockzuordnung zu einem
    * fremden Plan gehört. Das Terminal darf einen solchen Scan nicht endlos wiederholen
