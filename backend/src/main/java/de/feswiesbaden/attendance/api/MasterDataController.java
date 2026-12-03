@@ -11,6 +11,7 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -53,14 +54,14 @@ public class MasterDataController {
   @PostMapping("/rooms")
   @ResponseStatus(HttpStatus.CREATED)
   public void createRoom(@Valid @RequestBody RoomRequest request) {
-    masterData.createRoom(request.roomNumber());
+    masterData.createRoom(request.roomNumber(), request.terminalId());
   }
 
-  /** Ändert die Raumnummer */
+  /** Ändert die Raumnummer und die Terminalzuordnung */
   @PutMapping("/rooms/{id}")
   @ResponseStatus(HttpStatus.NO_CONTENT)
   public void updateRoom(@PathVariable Long id, @Valid @RequestBody RoomRequest request) {
-    masterData.updateRoom(id, request.roomNumber());
+    masterData.updateRoom(id, request.roomNumber(), request.terminalId());
   }
 
   /** Löscht einen nicht mehr verwendeten Raum */
@@ -99,13 +100,18 @@ public class MasterDataController {
   }
 
   /** Meldet doppelte Werte und noch verwendete Datensätze ohne Angaben aus der Datenbank */
-  @ExceptionHandler(DataIntegrityViolationException.class)
+  @ExceptionHandler({
+    DataIntegrityViolationException.class,
+    PessimisticLockingFailureException.class
+  })
   public ResponseEntity<Map<String, String>> conflict() {
     return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("code", "MASTER_DATA_CONFLICT"));
   }
 
-  /** Enthält die Raumnummer */
-  public record RoomRequest(@NotBlank @Size(max = 30) String roomNumber) {}
+  /** Enthält die Raumnummer und die optionale Terminalnummer aus dem Raumformular */
+  public record RoomRequest(
+      @NotBlank @Size(max = 30) String roomNumber,
+      @Pattern(regexp = "[0-9]{0,10}") String terminalId) {}
 
   /**
    * Enthält die Daten einer neuen Lehrkraft. Der Vorname ist optional; der Benutzername darf nur am

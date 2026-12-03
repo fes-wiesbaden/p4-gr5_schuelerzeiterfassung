@@ -4,6 +4,7 @@ import de.feswiesbaden.attendance.login.StaffPrincipal;
 import de.feswiesbaden.attendance.repository.MasterDataRepository;
 import de.feswiesbaden.attendance.repository.MasterDataRepository.RoomEntry;
 import de.feswiesbaden.attendance.repository.MasterDataRepository.TeacherEntry;
+import de.feswiesbaden.attendance.repository.TerminalRepository;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import org.springframework.security.core.session.SessionInformation;
@@ -24,6 +25,8 @@ public class MasterDataService {
 
   private final MasterDataRepository data;
 
+  private final TerminalRepository terminals;
+
   private final StaffAuthorization authorization;
 
   private final PasswordEncoder passwords;
@@ -32,10 +35,12 @@ public class MasterDataService {
 
   public MasterDataService(
       MasterDataRepository data,
+      TerminalRepository terminals,
       StaffAuthorization authorization,
       PasswordEncoder passwords,
       SessionRegistry sessions) {
     this.data = data;
+    this.terminals = terminals;
     this.authorization = authorization;
     this.passwords = passwords;
     this.sessions = sessions;
@@ -61,18 +66,43 @@ public class MasterDataService {
     return data.findRooms();
   }
 
-  /** Legt einen Raum an */
+  /** Legt einen Raum samt optionaler Terminalzuordnung an */
   @Transactional
-  public void createRoom(String roomNumber) {
+  public void createRoom(String roomNumber, String terminalNumber) {
     authorization.requireAdministrator();
-    data.insertRoom(roomNumber(roomNumber));
+    var terminalId = terminalId(terminalNumber);
+    var id = data.insertRoom(roomNumber(roomNumber));
+    if (terminalId != null) {
+      terminals.assignRoom(terminalId, id);
+    }
   }
 
-  /** Ändert die Raumnummer */
+  /** Ändert Raumnummer und Terminalzuordnung gemeinsam */
   @Transactional
-  public void updateRoom(Long id, String roomNumber) {
+  public void updateRoom(Long id, String roomNumber, String terminalNumber) {
     authorization.requireAdministrator();
+    var terminalId = terminalId(terminalNumber);
     requireRow(data.updateRoom(id, roomNumber(roomNumber)));
+    terminals.detachRoom(id, terminalId);
+    if (terminalId != null) {
+      terminals.assignRoom(terminalId, id);
+    }
+  }
+
+  /** Leere Eingaben lösen die Zuordnung; Terminalnummern müssen positiv sein */
+  private static Integer terminalId(String terminalNumber) {
+    if (terminalNumber == null || terminalNumber.isEmpty()) {
+      return null;
+    }
+    try {
+      int number = Integer.parseInt(terminalNumber);
+      if (number > 0) {
+        return number;
+      }
+    } catch (NumberFormatException invalid) {
+      throw new IllegalArgumentException("INVALID_TERMINAL_NUMBER");
+    }
+    throw new IllegalArgumentException("INVALID_TERMINAL_NUMBER");
   }
 
   /** Löscht einen Raum, auf den kein Terminal und keine Unterrichtszeit mehr verweist */

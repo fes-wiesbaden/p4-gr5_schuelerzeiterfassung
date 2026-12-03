@@ -1,0 +1,1 @@
+ALTER TABLE terminal MODIFY COLUMN room_id BIGINT NULL;
