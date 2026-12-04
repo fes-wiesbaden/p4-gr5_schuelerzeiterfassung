@@ -35,6 +35,7 @@ import {
   type Slot,
   type Weekday
 } from '@/api/planning'
+import BlockPlanHeatmap from '@/components/BlockPlanHeatmap.vue'
 import ClassTimetableWeek from '@/components/ClassTimetableWeek.vue'
 import GermanDateInput from '@/components/GermanDateInput.vue'
 import GermanTimeInput from '@/components/GermanTimeInput.vue'
@@ -329,7 +330,7 @@ async function submitBlock() {
   if (
     await run(async () => {
       await addBlock(planId, { ...blockForm })
-      return 'Block hinzugefügt.'
+      return 'Unterrichtsblock hinzugefügt.'
     })
   ) {
     blockForm.startsOn = ''
@@ -646,6 +647,12 @@ onUnmounted(() => {
               </div>
             </dl>
 
+            <BlockPlanHeatmap
+              v-if="selectedBlockPlan"
+              :key="selectedBlockPlan.id"
+              :plan="selectedBlockPlan"
+            />
+
             <div class="planning__table-scroll">
               <table class="planning__table">
                 <caption class="visually-hidden">
@@ -678,7 +685,7 @@ onUnmounted(() => {
 
             <div class="planning__forms">
               <form class="planning__form" @submit.prevent="submitBlock">
-                <h3>Block hinzufügen</h3>
+                <h3>Unterrichtsblock hinzufügen</h3>
                 <div class="planning__pair">
                   <label>
                     <span>Beginn</span>
@@ -699,7 +706,7 @@ onUnmounted(() => {
                 </div>
                 <Button
                   type="submit"
-                  label="Block speichern"
+                  label="Unterrichtsblock speichern"
                   :disabled="busy || selectedBlockPlanId === null"
                 />
               </form>
