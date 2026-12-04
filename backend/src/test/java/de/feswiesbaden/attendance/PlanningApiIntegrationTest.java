@@ -747,6 +747,52 @@ class PlanningApiIntegrationTest extends IntegrationTestBase {
         .containsExactly(1L, 2L);
   }
 
+  /** Schützt vorhandene Historie und korrigiert eine falsche Planwahl ohne Kontenreset */
+  @Test
+  void correctsTheBlockPlanOnlyWithoutAttendanceHistory() throws Exception {
+    Long target =
+        createdId(
+            write(
+                post("/api/planning/block-plans"),
+                admin,
+                "{\"name\":\"Richtiger Plan\",\"startsOn\":\"2026-09-01\",\"endsOn\":\"2026-12-31\"}"));
+    String body = "{\"expectedBlockPlanId\":1,\"nextBlockPlanId\":" + target + "}";
+    String correction = "/api/planning/classes/1/block-plan-correction";
+    write(post(correction), teacher, body).andExpect(status().isForbidden());
+    write(post(correction), admin, body)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CLASS_HAS_ATTENDANCE_HISTORY"));
+    assertThat(
+            jdbc.queryForList(
+                "SELECT block_assignment_id FROM class_block_assignment WHERE school_class_id = 1",
+                Long.class))
+        .containsExactly(1L);
+
+    jdbc.update(
+        "INSERT INTO school_class (id, class_code, class_teacher_id, block_plan_id, timetable_id)"
+            + " VALUES (10, '26TEST-KORREKTUR', 1, 1, 2)");
+    write(post("/api/planning/classes/10/blocks"), admin, "{\"blockId\":2}")
+        .andExpect(status().isNoContent());
+    String emptyClass = "/api/planning/classes/10/block-plan-correction";
+    write(post(emptyClass), admin, body).andExpect(status().isNoContent());
+    write(post(emptyClass), admin, body)
+        .andExpect(status().isConflict())
+        .andExpect(jsonPath("$.code").value("CLASS_PLAN_CHANGED"));
+    assertThat(
+            jdbc.queryForObject("SELECT block_plan_id FROM school_class WHERE id = 10", Long.class))
+        .isEqualTo(target);
+    assertThat(
+            jdbc.queryForList(
+                "SELECT block_assignment_id FROM class_block_assignment WHERE school_class_id = 10",
+                Long.class))
+        .isEmpty();
+    assertThat(
+            jdbc.queryForObject(
+                "SELECT COUNT(*) FROM attendance_audit WHERE event_type = 'ACCOUNT_RESET'",
+                Integer.class))
+        .isZero();
+  }
+
   /** Lehnt den Planwechsel vor Planende ab und führt ihn danach mit Abschlussreset aus */
   @Test
   void changesTheBlockPlanOnlyAfterTheCurrentPlanHasEnded() throws Exception {

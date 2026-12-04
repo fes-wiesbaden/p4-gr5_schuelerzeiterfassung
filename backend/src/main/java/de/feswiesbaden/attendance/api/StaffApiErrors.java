@@ -108,6 +108,7 @@ class StaffApiErrors {
               "CLASS_CODE_ALREADY_EXISTS",
               "RFID_UID_ALREADY_ASSIGNED",
               "STUDENT_HAS_HISTORY",
+              "CLASS_HAS_ATTENDANCE_HISTORY",
               "CLASS_PLAN_CHANGED",
               "CLASS_HAS_REMAINING_SLOTS",
               "CLASS_NOT_FULLY_ACCOUNTED",

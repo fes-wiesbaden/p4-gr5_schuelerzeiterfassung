@@ -337,6 +337,45 @@ describe('SchedulePlanningView', () => {
     expect(panel.get('[data-date="2027-06-30"]').classes()).toContain('betrieb')
   })
 
+  it('korrigiert den aktuellen Blockplan nach Bestätigung auf einen überlappenden Plan', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fetchMock
+      .mockResolvedValueOnce(Response.json(overview))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...overview,
+          classes: overview.classes.map((schoolClass) => ({
+            ...schoolClass,
+            blockPlanId: 2
+          }))
+        })
+      )
+    const wrapper = mountAs('admin')
+    await flushPromises()
+    await wrapper
+      .get('[role="tab"][id$="_tab_klassenplanung"]')
+      .trigger('click')
+    const panel = wrapper.get(
+      '[role="tabpanel"][id$="_tabpanel_klassenplanung"]'
+    )
+    const correction = panel
+      .findAll('form')
+      .find((form) => form.text().includes('Richtiger Blockplan'))!
+    await correction.get('select').setValue('2')
+    await correction.trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/planning/classes/1/block-plan-correction',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ expectedBlockPlanId: 1, nextBlockPlanId: 2 })
+      })
+    )
+    expect(panel.get('dl').text()).toContain('Fremder Blockplan')
+  })
+
   it('lässt freie Blöcke zu und sperrt Überschneidungen desselben Stundenplans', async () => {
     const [ownPlan, otherPlan] = overview.blockPlans
     const planning: PlanningOverview = {

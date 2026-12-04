@@ -181,6 +181,22 @@ public class SchoolClassRepository {
     jdbc.update("UPDATE school_class SET block_plan_id = ? WHERE id = ?", planId, classId);
   }
 
+  /** Prüft auf Fehlminuten, Anwesenheiten oder Audits der Klassenschüler */
+  public boolean hasAttendanceHistory(Long classId) {
+    return !jdbc.queryForList(
+            """
+            SELECT s.id FROM student s
+            WHERE s.school_class_id = ? AND (
+              s.unexcused_minutes_account <> 0 OR s.excused_minutes_account <> 0
+              OR EXISTS (SELECT 1 FROM attendance a WHERE a.student_id = s.id)
+              OR EXISTS (SELECT 1 FROM attendance_audit a WHERE a.student_id = s.id)
+            ) LIMIT 1
+            """,
+            Long.class,
+            classId)
+        .isEmpty();
+  }
+
   /** Liefert die zugeordneten Blockzeiträume aller Klassen, die den Stundenplan verwenden */
   public List<ClassPeriod> findPeriodsByTimetable(Long timetableId) {
     return jdbc.query(

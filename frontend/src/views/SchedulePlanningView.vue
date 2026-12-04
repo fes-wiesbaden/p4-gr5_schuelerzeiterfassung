@@ -25,6 +25,7 @@ import {
   addSlot,
   assignBlock,
   changeBlockPlan,
+  correctBlockPlan,
   createBlockPlan,
   createTimetable,
   deleteSlot,
@@ -77,6 +78,7 @@ const blockPlanForm = reactive({ name: '', startsOn: '', endsOn: '' })
 const blockForm = reactive({ startsOn: '', endsOn: '' })
 const assignmentForm = reactive({ blockId: null as number | null })
 const planChangeForm = reactive({ nextBlockPlanId: null as number | null })
+const correctionPlanId = ref<number | null>(null)
 
 const selectedTimetable = computed(() =>
   overview.value?.timetables.find((t) => t.id === selectedTimetableId.value)
@@ -145,6 +147,12 @@ const nextPlanCandidates = computed(
   () =>
     overview.value?.blockPlans.filter(
       (plan) => classPlan.value && plan.startsOn > classPlan.value.endsOn
+    ) ?? []
+)
+const correctionPlans = computed(
+  () =>
+    overview.value?.blockPlans.filter(
+      (plan) => plan.id !== classPlan.value?.id
     ) ?? []
 )
 
@@ -374,6 +382,32 @@ async function submitReset() {
   })
 }
 
+async function submitPlanCorrection() {
+  const schoolClass = selectedClass.value
+  const target = correctionPlans.value.find(
+    (plan) => plan.id === correctionPlanId.value
+  )
+  if (
+    !schoolClass ||
+    !target ||
+    !(await confirmAction({
+      title: 'Blockplan korrigieren?',
+      message: `Für ${schoolClass.classCode} wird „${target.name}“ ausgewählt. Bisherige Unterrichtsblock-Zuordnungen der Klasse werden entfernt.`,
+      confirmLabel: 'Blockplan korrigieren'
+    }))
+  ) {
+    return
+  }
+  if (
+    await run(async () => {
+      await correctBlockPlan(schoolClass.id, schoolClass.blockPlanId, target.id)
+      return `Blockplan der Klasse ${schoolClass.classCode} korrigiert.`
+    })
+  ) {
+    correctionPlanId.value = null
+  }
+}
+
 async function submitPlanChange() {
   const schoolClass = selectedClass.value
   const nextPlanId = planChangeForm.nextBlockPlanId
@@ -413,6 +447,7 @@ watch(activeTab, () => {
 watch(selectedClassId, () => {
   assignmentForm.blockId = null
   planChangeForm.nextBlockPlanId = null
+  correctionPlanId.value = null
 })
 
 onMounted(() => {
@@ -822,6 +857,41 @@ onUnmounted(() => {
                     type="submit"
                     label="Zuordnen"
                     :disabled="busy || !selectedBlock"
+                  />
+                </form>
+
+                <form
+                  class="planning__form"
+                  @submit.prevent="submitPlanCorrection"
+                >
+                  <h3>Blockplan korrigieren</h3>
+                  <p class="planning__note">
+                    Nur für Klassen ohne erfasste Anwesenheiten oder Fehlzeiten.
+                  </p>
+                  <label>
+                    <span>Richtiger Blockplan</span>
+                    <select
+                      v-model="correctionPlanId"
+                      required
+                      :disabled="!correctionPlans.length"
+                    >
+                      <option
+                        v-for="plan in correctionPlans"
+                        :key="plan.id"
+                        :value="plan.id"
+                      >
+                        {{ plan.name }} ({{ formatDate(plan.startsOn) }} –
+                        {{ formatDate(plan.endsOn) }})
+                      </option>
+                    </select>
+                  </label>
+                  <p v-if="!correctionPlans.length" class="planning__note">
+                    Es gibt keinen anderen Blockplan zur Auswahl.
+                  </p>
+                  <Button
+                    type="submit"
+                    label="Blockplan korrigieren"
+                    :disabled="busy || correctionPlanId === null"
                   />
                 </form>
 
