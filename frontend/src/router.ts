@@ -11,6 +11,8 @@ import RoomsView from './views/RoomsView.vue'
 import StaffView from './views/StaffView.vue'
 import NotFoundView from './views/NotFoundView.vue'
 
+const demoNoticeView = () => import('./views/DemoNoticeView.vue')
+
 declare module 'vue-router' {
   interface RouteMeta {
     adminOnly?: boolean
@@ -36,10 +38,28 @@ const router = createRouter({
       meta: { public: true, title: 'Anmelden' }
     },
     {
+      path: '/impressum',
+      name: 'impressum',
+      component: demoNoticeView,
+      meta: { public: true, title: 'Impressum' }
+    },
+    {
+      path: '/datenschutz',
+      name: 'datenschutz',
+      component: demoNoticeView,
+      props: { privacy: true },
+      meta: { public: true, title: 'Datenschutz' }
+    },
+    {
       path: '/',
       component: AppLayout,
       children: [
-        { path: '', redirect: { name: 'live-anwesenheit' } },
+        {
+          path: '',
+          name: 'dashboard',
+          component: () => import('./views/DashboardView.vue'),
+          meta: { title: 'Dashboard' }
+        },
         {
           path: 'live-anwesenheit',
           name: 'live-anwesenheit',
@@ -159,6 +179,7 @@ setUnauthorizedHandler(async () => {
 })
 
 router.beforeEach(async (to) => {
+  if (to.meta.public && to.name !== 'login') return
   const auth = useAuthStore()
 
   // Prüft den Anmeldestatus vor dem Seitenwechsel, falls er noch nicht geladen
@@ -169,7 +190,7 @@ router.beforeEach(async (to) => {
   }
 
   if (to.name === 'login') {
-    return auth.isLoggedIn ? { name: 'live-anwesenheit' } : true
+    return auth.isLoggedIn ? { name: 'dashboard' } : true
   }
 
   // Das gewünschte Ziel wird gemerkt, damit es nach der Anmeldung direkt

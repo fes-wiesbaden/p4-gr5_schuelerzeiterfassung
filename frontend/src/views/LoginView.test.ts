@@ -15,12 +15,13 @@ afterEach(() => {
 })
 
 it.each([
+  [undefined, '/'],
   ['/klassen?seite=2', '/klassen?seite=2'],
   ['/unbekannt', '/unbekannt'],
   ['/personal', '/kein-zugriff'],
   // Fremde Adressen führen nicht aus der Anwendung heraus
-  ['//beispiel.invalid/pfad', '/live-anwesenheit'],
-  ['https://beispiel.invalid/', '/live-anwesenheit']
+  ['//beispiel.invalid/pfad', '/'],
+  ['https://beispiel.invalid/', '/']
 ])(
   'holt das CSRF-Cookie nach und leitet von %s zu %s weiter',
   async (weiter, target) => {
@@ -45,12 +46,14 @@ it.each([
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
+    await vi.waitFor(() =>
+      expect(router.currentRoute.value.fullPath).toBe(target)
+    )
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       '/api/me',
       '/api/me',
       '/api/login'
     ])
     expect(fetchMock.mock.calls[2][1].headers['X-XSRF-TOKEN']).toBe('csrf-test')
-    expect(router.currentRoute.value.fullPath).toBe(target)
   }
 )

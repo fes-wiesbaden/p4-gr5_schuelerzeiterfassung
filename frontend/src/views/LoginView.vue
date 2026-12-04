@@ -23,7 +23,7 @@ function nextPage() {
     target.startsWith('/') &&
     !target.startsWith('//')
     ? target
-    : { name: 'live-anwesenheit' }
+    : { name: 'dashboard' }
 }
 
 async function handleSubmit() {
@@ -124,7 +124,6 @@ async function handleSubmit() {
 .login {
   display: grid;
   place-items: center;
-  min-height: 100svh;
   padding: 24px;
   background:
     radial-gradient(ellipse at 16% 10%, #ede3f9, transparent 60%), var(--paper);

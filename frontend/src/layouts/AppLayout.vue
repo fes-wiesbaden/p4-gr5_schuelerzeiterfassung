@@ -12,6 +12,7 @@ import { administrationNavItems, mainNavItems } from './navigation'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
+const showSidebar = computed(() => route.name !== 'dashboard')
 
 const sidebarOpen = ref(false)
 const menuButton = ref<HTMLButtonElement>()
@@ -97,6 +98,7 @@ function handleSidebarKeydown(event: KeyboardEvent) {
     <header class="app-header">
       <div class="app-header__start">
         <button
+          v-if="showSidebar"
           ref="menuButton"
           type="button"
           class="app-header__menu-toggle"
@@ -109,10 +111,7 @@ function handleSidebarKeydown(event: KeyboardEvent) {
         >
           <i class="pi pi-bars" aria-hidden="true" />
         </button>
-        <RouterLink
-          class="app-header__title"
-          :to="{ name: 'live-anwesenheit' }"
-        >
+        <RouterLink class="app-header__title" :to="{ name: 'dashboard' }">
           <i class="brand-mark pi pi-id-card" aria-hidden="true" />
           <span>Anwesenheitserfassung</span>
         </RouterLink>
@@ -132,8 +131,9 @@ function handleSidebarKeydown(event: KeyboardEvent) {
       </div>
     </header>
 
-    <div class="app-body">
+    <div class="app-body" :class="{ 'app-body--dashboard': !showSidebar }">
       <aside
+        v-if="showSidebar"
         id="app-sidebar"
         class="app-sidebar"
         :class="{ 'app-sidebar--open': sidebarOpen }"
@@ -237,7 +237,6 @@ function handleSidebarKeydown(event: KeyboardEvent) {
 .app-shell {
   display: grid;
   grid-template-rows: auto 1fr;
-  min-height: 100svh;
 }
 
 .app-skip-link {
@@ -319,6 +318,10 @@ function handleSidebarKeydown(event: KeyboardEvent) {
   display: grid;
   grid-template-columns: 228px minmax(0, 1fr);
   min-height: 0;
+}
+
+.app-body--dashboard {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .app-sidebar {
