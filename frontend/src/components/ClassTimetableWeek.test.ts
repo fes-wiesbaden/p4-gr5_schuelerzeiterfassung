@@ -14,7 +14,9 @@ function serve(
   weeks: Record<string, unknown>,
   blocks = [{ startsOn: '2026-09-14', endsOn: '2026-09-18' }]
 ) {
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn<
+    (url: string, request?: RequestInit) => Promise<Response>
+  >(async (url) => {
     if (url === '/api/classes')
       return Response.json([
         { id: 1, classCode: 'KL-A' },
@@ -99,6 +101,29 @@ it('trägt eine Stunde nach Rückfrage als Ausfall ein und nennt händische Fehl
   await wrapper.get('.class-week__header select').setValue('2')
   await flushPromises()
   expect(wrapper.find('.class-week__manual').exists()).toBe(false)
+})
+
+it('trägt den Ausfall nur für den gewählten Tag ein', async () => {
+  const fetchMock = serve({
+    '2026-09-14': [
+      { date: '2026-09-14', lessons: [lesson] },
+      { date: '2026-09-15', lessons: [lesson] }
+    ]
+  })
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const wrapper = await mountWeek({ klasse: '1', datum: '2026-09-14' })
+
+  expect(wrapper.text()).not.toContain('Ganze Woche fällt aus')
+  await wrapper
+    .get('[aria-label="Ganzer Tag fällt aus: Dienstag"]')
+    .trigger('click')
+  await flushPromises()
+
+  expect(
+    fetchMock.mock.calls
+      .filter(([url]) => url.endsWith('/lesson-cancellations'))
+      .map(([, request]) => JSON.parse(String(request?.body)))
+  ).toEqual([{ date: '2026-09-15', startsAt: null }])
 })
 
 it('zeigt den Blockzeitraum und springt aus einer blockfreien Woche zum nächsten Block', async () => {

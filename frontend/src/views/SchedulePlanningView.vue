@@ -523,7 +523,8 @@ onUnmounted(() => {
 
             <p class="planning__hint">
               Das Wochenraster gilt in allen Unterrichtsblöcken der zugeordneten
-              Klassen.
+              Klassen. Ausfälle trägst du oben im Wochenstundenplan der Klasse
+              ein.
             </p>
             <TimetableGrid
               :days="templateDays"
