@@ -195,12 +195,14 @@ onMounted(async () => {
       </label>
       <StudentFormFields />
     </template>
+    <template v-if="!classPage" #after-results>
+      <details class="cards">
+        <summary>RFID-Karten anzeigen</summary>
+        <StudentRfidAssignments />
+      </details>
+    </template>
   </MasterDataList>
   <p v-if="createHint && !error" class="create-hint">{{ createHint }}</p>
-  <details v-if="!classPage && !loading" class="cards">
-    <summary>RFID-Karten anzeigen</summary>
-    <StudentRfidAssignments />
-  </details>
 </template>
 
 <style scoped>
