@@ -245,6 +245,14 @@ public class StaffController {
     return new CorrectionResult(attendance.excuseSchoolDay(studentId, date));
   }
 
+  /** Nimmt alle Entschuldigungen und Vormerkungen des Berliner Tags zurück */
+  @DeleteMapping("/students/{studentId}/attendance/{date}/excuses")
+  public CorrectionResult revokeExcusals(
+      @PathVariable Long studentId,
+      @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+    return new CorrectionResult(attendance.revokeExcusals(studentId, date));
+  }
+
   /** Bucht zusätzliche unentschuldigte Minuten auf dem Berliner Tag */
   @PostMapping("/students/{studentId}/attendance/{date}/manual-absence-minutes")
   public CorrectionResult addManualAbsence(

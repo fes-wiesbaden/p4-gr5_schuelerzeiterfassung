@@ -46,7 +46,8 @@ final class AttendanceHistory {
       List<PlannedStatusView> preview,
       AttendanceStatus storedFullAbsence,
       List<ExcusalView> excusals,
-      List<ManualAbsenceEntry> manualEntries) {
+      List<ManualAbsenceEntry> manualEntries,
+      boolean canRevokeExcusals) {
     var presence = firstPresence(audits);
     long manual = manualAbsenceMinutes(audits);
     boolean present = wasPresent(audits);
@@ -78,7 +79,8 @@ final class AttendanceHistory {
           false,
           false,
           manualEntries,
-          0);
+          0,
+          canRevokeExcusals);
     }
 
     var minutes = calculate(date, slots, audits, now);
@@ -110,7 +112,8 @@ final class AttendanceHistory {
         interim,
         canCorrectStatus && canMarkAbsent(audits),
         manualEntries,
-        manualAbsenceLimit(date, slots, audits, now));
+        manualAbsenceLimit(date, slots, audits, now),
+        canRevokeExcusals);
   }
 
   /**
@@ -124,7 +127,8 @@ final class AttendanceHistory {
       boolean canPlanStatus,
       List<PlannedStatusView> preview,
       List<ExcusalView> excusals,
-      List<ManualAbsenceEntry> manualEntries) {
+      List<ManualAbsenceEntry> manualEntries,
+      boolean canRevokeExcusals) {
     return new HistoryDay(
         date,
         null,
@@ -146,7 +150,8 @@ final class AttendanceHistory {
         false,
         false,
         manualEntries,
-        0);
+        0,
+        canRevokeExcusals);
   }
 
   /**

@@ -22,6 +22,7 @@ import {
   loadAttendanceCalendar,
   loadAttendanceWeek,
   removeManualAbsence,
+  revokeExcusals,
   type CalendarDay,
   type HistoryDay,
   type HistoryWeek
@@ -31,6 +32,7 @@ import GermanTimeInput from '@/components/GermanTimeInput.vue'
 import PageError from '@/components/PageError.vue'
 import { confirmAction } from '@/confirm'
 import {
+  addDays,
   berlinTime,
   formatCalendarWeek,
   formatTime,
@@ -40,6 +42,7 @@ import {
   todayInBerlin
 } from '@/dateTime'
 import {
+  EXCUSE_DEADLINE_DAYS,
   confirmLateExcuse,
   isExcusingStatus,
   withLateExcuseWarning
@@ -53,7 +56,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ corrected: [] }>()
 
-type DayAction = 'minutes' | 'removeMinutes' | 'excuse' | 'status'
+type DayAction =
+  'minutes' | 'removeMinutes' | 'excuse' | 'revokeExcusals' | 'status'
 
 // new Date('YYYY-MM-DD') liest Mitternacht UTC; in UTC formatiert bleibt der
 // Kalendertag in jeder Zeitzone des Browsers erhalten
@@ -71,13 +75,16 @@ function canSelectDay(entry: HistoryDay) {
     entry.canBookMinutes ||
     entry.manualAbsenceMinutes > 0 ||
     entry.canCorrectStatus ||
-    entry.canPlanStatus
+    entry.canPlanStatus ||
+    entry.canRevokeExcusals
   )
 }
 
 // Vereinfachung: „heute“ gilt ab dem Laden. Über Mitternacht offene Profile
 // rechnen bis zum Neuladen mit dem Vortag
-const today = toCalendarDate(todayInBerlin())!
+const todayIso = todayInBerlin()
+const today = toCalendarDate(todayIso)!
+const latestOverdueDate = addDays(todayIso, -EXCUSE_DEADLINE_DAYS)
 const lastPreview = new Date(today)
 const daysUntilSunday = (7 - today.getDay()) % 7
 lastPreview.setDate(today.getDate() + daysUntilSunday + 14)
@@ -157,6 +164,7 @@ function availableActions(entry: HistoryDay): DayAction[] {
     actions.push('minutes')
   // Auch an einem ganz ausgefallenen Tag lassen sich Minuten wieder entfernen
   if (entry.manualAbsenceMinutes > 0) actions.push('removeMinutes')
+  if (entry.canRevokeExcusals) actions.push('revokeExcusals')
   return actions.length ? actions : ['status']
 }
 
@@ -168,7 +176,8 @@ const actionLabels: Record<DayAction, string> = {
   excuse: 'Offene Fehlzeiten entschuldigen',
   status: 'Status für einen Zeitraum eintragen',
   minutes: 'Fehlminuten hinzufügen',
-  removeMinutes: 'Hinzugefügte Fehlminuten entfernen'
+  removeMinutes: 'Hinzugefügte Fehlminuten entfernen',
+  revokeExcusals: 'Entschuldigungen zurücknehmen'
 }
 
 const futureStatuses = new Set(['ENTSCHULDIGT', 'BETRIEBLICH_ENTSCHULDIGT'])
@@ -205,6 +214,7 @@ const crossesNow = computed(() => {
 const submitLabel = computed(() => {
   if (action.value === 'minutes') return 'Fehlminuten hinzufügen'
   if (action.value === 'removeMinutes') return 'Fehlminuten entfernen'
+  if (action.value === 'revokeExcusals') return 'Entschuldigungen zurücknehmen'
   if (action.value === 'excuse') return 'Entschuldigen'
   if (wholeSchoolDay.value) {
     return planningStatus.value
@@ -214,7 +224,8 @@ const submitLabel = computed(() => {
   return planningStatus.value ? 'Status vormerken' : 'Status speichern'
 })
 const submitSeverity = computed(() => {
-  if (action.value === 'removeMinutes') return 'danger'
+  if (action.value === 'removeMinutes' || action.value === 'revokeExcusals')
+    return 'danger'
   if (action.value === 'excuse') return 'success'
   return action.value === 'status' && wholeSchoolDay.value
     ? 'success'
@@ -319,15 +330,17 @@ function levelLabel(entry: HistoryDay) {
     : 'Teilweise unentschuldigt'
 }
 
+function hasOldAbsence(entry: HistoryDay) {
+  return (
+    entry.date <= latestOverdueDate &&
+    (entry.fullAbsence === 'ABWESEND' || (entry.unexcusedMinutes ?? 0) > 0)
+  )
+}
+
 function rowClass(entry: HistoryDay) {
-  const tone =
-    entry.absenceLevel === 'FULL'
-      ? 'history-full'
-      : entry.absenceLevel === 'PARTIAL'
-        ? 'history-partial'
-        : ''
   return {
-    [tone]: Boolean(tone),
+    'history-partial': entry.absenceLevel === 'PARTIAL',
+    'history-overdue': hasOldAbsence(entry),
     'history-editable': canSelectDay(entry),
     'history-selected': entry.date === selectedDay.value
   }
@@ -335,12 +348,13 @@ function rowClass(entry: HistoryDay) {
 
 // Kalendermarkierungen: Unterrichtstage, Tage mit Fehlzeiten, blockfreie Tage
 const calendarDays = ref(new Map<string, CalendarDay>())
-const loadedMonths = new Set<string>()
+const loadedMonths = new Map<string, symbol>()
 
 async function loadCalendarMonth(year: number, month: number) {
   const key = `${props.studentId}/${year}-${month}`
   if (loadedMonths.has(key)) return
-  loadedMonths.add(key)
+  const request = Symbol()
+  loadedMonths.set(key, request)
   const from = new Date(year, month - 2, 1)
   const to = new Date(year, month + 1, 0)
   try {
@@ -349,12 +363,13 @@ async function loadCalendarMonth(year: number, month: number) {
       toIsoDate(from),
       toIsoDate(to)
     )
+    if (loadedMonths.get(key) !== request) return
     const next = new Map(calendarDays.value)
     for (const entry of days) next.set(entry.date, entry)
     calendarDays.value = next
   } catch {
     // Ohne Markierungen bleibt der Kalender voll bedienbar
-    loadedMonths.delete(key)
+    if (loadedMonths.get(key) === request) loadedMonths.delete(key)
   }
 }
 
@@ -370,10 +385,20 @@ function calendarMark(date: { year: number; month: number; day: number }) {
     toIsoDate(new Date(date.year, date.month, date.day))
   )
   if (!entry) return {}
-  if (entry.absent)
+  if (entry.unexcusedAbsence && entry.excusedAbsence)
     return {
-      class: 'calendar-day calendar-day--absent',
-      title: 'Fehlminuten vorhanden'
+      class: 'calendar-day calendar-day--mixed',
+      title: 'Unentschuldigte und entschuldigte Fehlzeit'
+    }
+  if (entry.unexcusedAbsence)
+    return {
+      class: 'calendar-day calendar-day--unexcused',
+      title: 'Unentschuldigte Fehlzeit'
+    }
+  if (entry.excusedAbsence)
+    return {
+      class: 'calendar-day calendar-day--excused',
+      title: 'Entschuldigte Fehlzeit'
     }
   if (entry.lessonDay)
     return { class: 'calendar-day calendar-day--lesson', title: 'Unterricht' }
@@ -397,6 +422,7 @@ watch(
       loadingWeek.value = false
       return
     }
+    if (previous?.[0] !== id) calendarDays.value.clear()
     if (previous?.[0] !== id || previous?.[2] !== props.revision)
       loadedMonths.clear()
     void loadCalendarMonth(date.getFullYear(), date.getMonth() + 1)
@@ -473,6 +499,19 @@ async function submitDay() {
       return
     success = `Hinzugefügte Fehlminuten am ${formatDay(entry.date)} entfernt.`
     send = () => removeManualAbsence(id, entry.date)
+  } else if (action.value === 'revokeExcusals') {
+    if (!entry.canRevokeExcusals) return
+    if (
+      !(await confirmAction({
+        title: 'Entschuldigungen zurücknehmen?',
+        message: `Alle Entschuldigungen und Vormerkungen am ${formatDay(entry.date)} werden zurückgenommen. Der Tag wird danach ohne sie neu berechnet.`,
+        confirmLabel: 'Zurücknehmen',
+        danger: true
+      }))
+    )
+      return
+    success = `Entschuldigungen am ${formatDay(entry.date)} zurückgenommen.`
+    send = () => revokeExcusals(id, entry.date)
   } else if (action.value === 'excuse') {
     if (!entry.canExcuseOpenAbsences) return
     if (
@@ -595,6 +634,7 @@ async function submitDay() {
             :disabled="saving"
             show-icon
             show-week
+            select-other-months
             @month-change="loadCalendarMonth($event.year, $event.month)"
           >
             <template #date="{ date }">
@@ -606,7 +646,12 @@ async function submitDay() {
                   <span class="calendar-day calendar-day--lesson" />Unterricht
                 </li>
                 <li>
-                  <span class="calendar-day calendar-day--absent" />Fehlminuten
+                  <span class="calendar-day calendar-day--unexcused" />
+                  Unentschuldigt
+                </li>
+                <li>
+                  <span class="calendar-day calendar-day--excused" />
+                  Entschuldigt
                 </li>
                 <li>
                   <span class="calendar-day calendar-day--free" />Kein
@@ -652,6 +697,11 @@ async function submitDay() {
         {{ formatCalendarWeek(week.startsOn) }} ·
         {{ formatDay(week.startsOn) }} bis {{ formatDay(week.endsOn) }}
       </h3>
+      <Tag
+        v-if="visibleDays.some(hasOldAbsence)"
+        class="history-legend"
+        :value="`Liegt ${EXCUSE_DEADLINE_DAYS} Tage oder länger zurück`"
+      />
       <div class="history-table">
         <DataTable
           :value="visibleDays"
@@ -867,6 +917,15 @@ async function submitDay() {
                 Entfernt die {{ day.manualAbsenceMinutes }} von Hand
                 hinzugefügten Fehlminuten dieses Tages.
               </p>
+              <p v-else-if="action === 'revokeExcusals'" class="form-note">
+                Für versehentlich entschuldigte Tage. Danach kannst du den Tag
+                neu entschuldigen.
+                <template v-if="day.unexcusedMinutes !== null">
+                  Scans, die das Terminal während der Entschuldigung abgewiesen
+                  hat, sind nicht gespeichert – trag die Anwesenheit danach bei
+                  Bedarf selbst ein.
+                </template>
+              </p>
               <p v-else-if="action === 'excuse'" class="form-note">
                 Entschuldigt alle noch unentschuldigten Fehlminuten dieses
                 Tages.
@@ -1037,6 +1096,8 @@ async function submitDay() {
 }
 
 .calendar-day {
+  --calendar-unexcused: #ffb1b1;
+  --calendar-excused: #fff0a8;
   display: grid;
   place-items: center;
   width: 2rem;
@@ -1049,10 +1110,27 @@ async function submitDay() {
   color: #17406e;
 }
 
-.calendar-day--absent {
-  background: #ffd9a8;
+.calendar-day--unexcused,
+.calendar-day--excused,
+.calendar-day--mixed {
   color: var(--warning);
   font-weight: 700;
+}
+
+.calendar-day--unexcused {
+  background: var(--calendar-unexcused);
+}
+
+.calendar-day--excused {
+  background: var(--calendar-excused);
+}
+
+.calendar-day--mixed {
+  background: linear-gradient(
+    to right,
+    var(--calendar-unexcused) 50%,
+    var(--calendar-excused) 50%
+  );
 }
 
 .calendar-day--free {
@@ -1113,6 +1191,13 @@ async function submitDay() {
   max-width: 8rem;
 }
 
+.history-legend {
+  margin-bottom: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
 .history-table {
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -1129,16 +1214,16 @@ async function submitDay() {
   white-space: normal;
 }
 
-.history-table :deep(.history-full) {
-  --history-row-background: #fff0ef;
-}
-
 .history-table :deep(.history-partial) {
   --history-row-background: var(--warning-soft);
 }
 
-.history-table :deep(.history-full > td),
-.history-table :deep(.history-partial > td) {
+.history-table :deep(.history-overdue) {
+  --history-row-background: var(--danger-soft);
+}
+
+.history-table :deep(.history-partial > td),
+.history-table :deep(.history-overdue > td) {
   background: var(--history-row-background);
 }
 

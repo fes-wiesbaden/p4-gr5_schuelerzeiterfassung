@@ -28,6 +28,7 @@ function historyDay(fields: Partial<HistoryDay>): HistoryDay {
     canMarkAbsent: false,
     manualAbsenceEntries: [],
     manualAbsenceLimit: 0,
+    canRevokeExcusals: false,
     ...fields
   }
 }
@@ -372,6 +373,54 @@ it.each([
     expect(wrapper.get('[role="alert"]').text()).toContain(message)
   }
 )
+
+it('nimmt die Entschuldigungen eines versehentlich entschuldigten Tages zurück', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-09-15T07:00:00Z'))
+  document.cookie = 'XSRF-TOKEN=csrf-test'
+  const week = {
+    startsOn: '2026-09-14',
+    endsOn: '2026-09-20',
+    days: [
+      historyDay({
+        unexcusedMinutes: 0,
+        excusedMinutes: 180,
+        editable: true,
+        canCorrectStatus: true,
+        plannedMinutes: 180,
+        fullAbsence: 'ENTSCHULDIGT',
+        canRevokeExcusals: true
+      })
+    ]
+  }
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json(week))
+    .mockResolvedValueOnce(Response.json({ changed: true }))
+    .mockResolvedValue(Response.json(week))
+  stubFetch(fetchMock)
+  const wrapper = mount(StudentAttendanceHistory, {
+    props: { studentId: 4 },
+    global: { plugins: [PrimeVue] }
+  })
+  await flushPromises()
+
+  await wrapper.get('button.day-select').trigger('click')
+  await wrapper.get('form select').setValue('revokeExcusals')
+  expect(wrapper.get('.form-note').text()).toContain('abgewiesen')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+
+  expect(confirm).toHaveBeenCalledWith(
+    expect.stringContaining('Entschuldigungen zurücknehmen?')
+  )
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    2,
+    '/api/students/4/attendance/2026-09-14/excuses',
+    expect.objectContaining({ method: 'DELETE' })
+  )
+})
 
 it('zeigt händische Minuten neben einem entschuldigten Fehltag als unentschuldigt', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })

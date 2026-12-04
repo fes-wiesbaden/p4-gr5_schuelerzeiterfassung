@@ -1,7 +1,7 @@
 # Database Schema
 
 Dieses Dokument beschreibt das MySQL-8-Schema und die ergänzenden Fachregeln
-des Tagesanwesenheitsmodells. Die Flyway-Migrationen V1–V12 unter
+des Tagesanwesenheitsmodells. Die Flyway-Migrationen V1–V14 unter
 `backend/src/main/resources/db/migration` setzen das Schema um; maßgeblich
 ist im Zweifel die Migration. Tabellen- und Spaltennamen sind Englisch,
 fachliche Statuswerte Deutsch.
@@ -360,7 +360,7 @@ Statuswechsel, Kontodeltas, Ereignisart und optionalen Auslöser.
 | `student_id` | `BIGINT` | not null, foreign key to `student.id` | `101` |
 | `attendance_id` | `BIGINT` | nullable, foreign key to `attendance.id`; set for normal attendance audits | `900` |
 | `deletion_date_id` | `BIGINT` | not null, foreign key to `deletion_date.id` | `5` |
-| `event_type` | `ENUM('SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'TIMED_EXCUSAL', 'LESSON_CANCELLATION')` | not null; die letzten drei seit V7 und V10 | `STATUS_CHANGE` |
+| `event_type` | `ENUM('SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'TIMED_EXCUSAL', 'LESSON_CANCELLATION', 'EXCUSAL_REVOCATION', 'EXCUSAL_PERIOD_END')` | not null; `MANUAL_ABSENCE_MINUTES` und `TIMED_EXCUSAL` seit V7, `LESSON_CANCELLATION` seit V10, `EXCUSAL_REVOCATION` seit V14 | `STATUS_CHANGE` |
 | `changed_by_staff_id` | `BIGINT` | nullable, foreign key to `staff.id` | `1` |
 | `terminal_id` | `INT` | nullable, foreign key to `terminal.terminal_id` | `NULL` |
 | `old_status` | same enum as `attendance.status` | nullable; set only with `new_status` | `ANWESEND` |
@@ -378,23 +378,31 @@ Statuswechsel, Kontodeltas, Ereignisart und optionalen Auslöser.
 Normale Audits setzen `attendance_id`; `ACCOUNT_RESET` lässt sie leer. Bei
 gesetzter Attendance muss deren Schüler mit `student_id` übereinstimmen.
 `SCAN` setzt nur `terminal_id`; `STATUS_CHANGE`, `ACCOUNT_RESET`,
-`MANUAL_ABSENCE_MINUTES`, `TIMED_EXCUSAL` und `LESSON_CANCELLATION` setzen nur
-`changed_by_staff_id`; `DAILY_CLOSE` setzt keine der beiden Referenzen. Der
-`event_type` beschreibt den Vorgang; die nullable Foreign Keys zeigen den
-Auslöser.
+`MANUAL_ABSENCE_MINUTES`, `TIMED_EXCUSAL`, `LESSON_CANCELLATION`,
+`EXCUSAL_REVOCATION` und `EXCUSAL_PERIOD_END` setzen nur `changed_by_staff_id`;
+`DAILY_CLOSE` setzt keine der beiden Referenzen. Der `event_type` beschreibt
+den Vorgang. Die optionalen Fremdschlüssel zeigen den Auslöser.
 
 Nur `TIMED_EXCUSAL` füllt die drei `excusal_*`-Spalten und setzt keinen
 Statuswechsel; das sichert ein DB-CHECK aus V7. `MANUAL_ABSENCE_MINUTES` bucht
 **händische Fehlminuten** mit Vermerk; eine Rücknahme ist ein weiterer Audit
 mit negativem Delta. `LESSON_CANCELLATION` hält die Neuberechnung nach dem
 Eintragen oder Zurücknehmen eines Unterrichtsausfalls fest.
+`EXCUSAL_REVOCATION` nimmt alle früheren Entschuldigungen desselben Tages
+zurück: Die Anwendung blendet entschuldigende Statuswechsel, befristete
+Entschuldigungen und die als `EXCUSAL_PERIOD_END` protokollierten
+automatischen Rücksetzungen beim Lesen aus. Die Minutendeltas bleiben in
+der Berechnung erhalten. Die Zeilen selbst bleiben unverändert; Vormerkungen
+des Tages werden gelöscht.
 
 Bei einem Statuswechsel sind `old_status` und `new_status` gesetzt. Ohne
 Statuswechsel sind beide `NULL`. Ein normales Audit muss einen Statuswechsel,
 eine befristete Entschuldigung oder mindestens ein Delta ungleich `0`
 enthalten. Ein Reset-Audit darf beide
 Deltas `0` enthalten: Ohne eigene Reset-Tabelle ist dieser Marker nötig, um
-auch den manuellen Reset eines bereits leeren Kontos nachzuweisen.
+auch den manuellen Reset eines bereits leeren Kontos nachzuweisen. Ebenso darf
+`EXCUSAL_REVOCATION` ohne Statuswechsel mit beiden Deltas `0` stehen, denn es
+hält die Rücknahme auch fest, wenn sich keine Minuten ändern.
 
 `new_status` gilt ab `occurred_at` bis zum nächsten Ereignis, bei gleichem
 Zeitpunkt sortiert nach Audit-`id`. `old_status` dokumentiert den bei

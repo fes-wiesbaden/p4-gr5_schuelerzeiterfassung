@@ -320,6 +320,14 @@ public class AttendanceAccountingRepository {
         studentId);
   }
 
+  /** Löscht die Vormerkungen eines Schülers für einen Berliner Tag */
+  public void deletePlannedStatuses(Long studentId, LocalDate date) {
+    jdbc.update(
+        "DELETE FROM planned_attendance_status WHERE student_id = ? AND attendance_date = ?",
+        studentId,
+        date);
+  }
+
   /** Liest ein Audit mit Statuswechsel und beiden Minutendeltas */
   private Audit audit(ResultSet row) throws SQLException {
     return new Audit(

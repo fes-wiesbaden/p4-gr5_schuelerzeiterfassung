@@ -37,6 +37,9 @@ Die je Person aufsummierten entschuldigten und unentschuldigten Fehlminuten eine
 **Vormerkung**:
 Ein für einen künftigen Zeitraum eingetragener Status, etwa eine angekündigte Entschuldigung.
 
+**Rücknahme von Entschuldigungen**:
+Das gemeinsame Zurücknehmen aller Entschuldigungen eines Unterrichtstags: entschuldigende Statuswechsel, **befristete Entschuldigungen** und **Vormerkungen**, auch an einem vollständig ausgefallenen Tag. Der Tag wird danach ohne sie neu berechnet und lässt sich erneut entschuldigen.
+
 **Kartenkennung**:
 Die Nummer der RFID-Karte einer Person, technisch ihre RFID-UID.
 
