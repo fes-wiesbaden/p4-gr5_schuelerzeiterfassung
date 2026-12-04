@@ -2,6 +2,7 @@ package de.feswiesbaden.attendance;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -1168,17 +1169,38 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
         .andExpect(jsonPath("$.length()").value(11))
         .andExpect(jsonPath("$[0].date").value("2026-09-12"))
         .andExpect(jsonPath("$[0].lessonDay").value(false))
-        .andExpect(jsonPath("$[0].absent").value(false))
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(false))
+        .andExpect(jsonPath("$[0].excusedAbsence").value(false))
         .andExpect(jsonPath("$[2].date").value("2026-09-14"))
         .andExpect(jsonPath("$[2].lessonDay").value(true))
-        .andExpect(jsonPath("$[2].absent").value(true))
+        .andExpect(jsonPath("$[2].unexcusedAbsence").value(true))
+        .andExpect(jsonPath("$[2].excusedAbsence").value(false))
         .andExpect(jsonPath("$[9].lessonDay").value(false));
     mvc.perform(get(calendar.formatted(2, "2026-09-14", "2026-09-14")).session(teacher))
         .andExpect(jsonPath("$[0].lessonDay").value(true))
-        .andExpect(jsonPath("$[0].absent").value(false));
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(false))
+        .andExpect(jsonPath("$[0].excusedAbsence").value(false));
     mvc.perform(get(calendar.formatted(8, "2026-09-21", "2026-09-21")).session(teacher))
         .andExpect(jsonPath("$[0].lessonDay").value(true))
-        .andExpect(jsonPath("$[0].absent").value(false));
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(false))
+        .andExpect(jsonPath("$[0].excusedAbsence").value(false));
+    var day = "/api/students/1/attendance/2026-09-14/";
+    var calendarDay = calendar.formatted(1, "2026-09-14", "2026-09-14");
+    write(
+            post(day + "status-periods"),
+            teacher,
+            """
+            {"status":"ENTSCHULDIGT","startsAt":"07:30","endsAt":"08:00"}
+            """)
+        .andExpect(status().isOk());
+    mvc.perform(get(calendarDay).session(teacher))
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(true))
+        .andExpect(jsonPath("$[0].excusedAbsence").value(true));
+    write(post(day + "school-day-excuses"), teacher, "{}").andExpect(status().isOk());
+    mvc.perform(get(calendarDay).session(teacher))
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(false))
+        .andExpect(jsonPath("$[0].excusedAbsence").value(true));
+
     mvc.perform(get(calendar.formatted(1, "2026-09-01", "2026-12-02")).session(teacher))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.length()").value(93));
@@ -1220,12 +1242,15 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
     assertThat(
             jdbc.queryForList(
                 """
-        SELECT new_status FROM attendance_audit
-        WHERE student_id = 1 AND event_type = 'STATUS_CHANGE'
+        SELECT event_type, new_status FROM attendance_audit
+        WHERE student_id = 1 AND event_type IN ('STATUS_CHANGE', 'EXCUSAL_PERIOD_END')
         ORDER BY occurred_at, id
-        """,
-                String.class))
-        .containsExactly("BETRIEBLICH_ENTSCHULDIGT", "BETRIEBLICH_ENTSCHULDIGT", "ANWESEND");
+        """))
+        .extracting(audit -> audit.get("event_type"), audit -> audit.get("new_status"))
+        .containsExactly(
+            tuple("STATUS_CHANGE", "BETRIEBLICH_ENTSCHULDIGT"),
+            tuple("STATUS_CHANGE", "BETRIEBLICH_ENTSCHULDIGT"),
+            tuple("EXCUSAL_PERIOD_END", "ANWESEND"));
     assertThat(
             jdbc.queryForObject("SELECT status FROM attendance WHERE student_id = 1", String.class))
         .isEqualTo("ANWESEND");
@@ -1512,6 +1537,44 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
     assertAccount(1, 0, 0);
   }
 
+  /** Nur das automatische Ende entfällt, manuell erfasste Statuswechsel bleiben wirksam */
+  @ParameterizedTest
+  @CsvSource({"false,30", "true,150"})
+  void revokesAnExcusedPeriodAfterRetroactivePresence(boolean manualAbsence, int expectedMinutes)
+      throws Exception {
+    var teacher = staffSession("test.teacher.a");
+    var date = "/api/students/1/attendance/2026-09-14/";
+    setTime("2026-09-15T07:00:00Z");
+    accounting.closeDueDays();
+    write(
+            post(date + "status-periods"),
+            teacher,
+            """
+            {"status":"ENTSCHULDIGT","startsAt":"07:30","endsAt":"09:00"}
+            """)
+        .andExpect(status().isOk());
+    if (manualAbsence) {
+      write(
+              post(date + "status-corrections"),
+              teacher,
+              """
+              {"status":"ABWESEND","occurredAt":"2026-09-14T06:30:00Z"}
+              """)
+          .andExpect(status().isOk());
+    }
+    write(
+            post(date + "status-corrections"),
+            teacher,
+            """
+            {"status":"ANWESEND","occurredAt":"2026-09-14T06:00:00Z"}
+            """)
+        .andExpect(status().isOk());
+    write(delete(date + "excuses"), teacher, "").andExpect(status().isOk());
+    assertAccount(1, expectedMinutes, 0);
+    mvc.perform(get("/api/students/1/attendance/week?date=2026-09-14").session(teacher))
+        .andExpect(jsonPath("$.days[0].unexcusedMinutes").value(expectedMinutes));
+  }
+
   /** Eine nach der Rücknahme eingetragene Anwesenheit lässt das alte Rücksetzen nicht aufleben */
   @Test
   void keepsTheRestoreEventRevokedAfterALaterCorrection() throws Exception {
@@ -1571,8 +1634,7 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
         """
         {"classId":1,"studentId":1,"date":"2026-09-14","reason":"Arzttermin"}
         """;
-    write(post(previewExcusal(teacher, request, 180)), teacher, "{}")
-        .andExpect(status().isOk());
+    write(post(previewExcusal(teacher, request, 180)), teacher, "{}").andExpect(status().isOk());
     assertAccount(1, 0, 180);
     write(delete("/api/students/1/attendance/2026-09-14/excuses"), teacher, "")
         .andExpect(status().isOk())
@@ -2150,17 +2212,20 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
     mvc.perform(get(week).session(teacher))
         .andExpect(jsonPath("$.days[0].plannedMinutes").value(0))
         .andExpect(jsonPath("$.days[0].fullAbsence").isEmpty());
-    mvc.perform(
-            get("/api/students/2/attendance/calendar?from=2026-09-14&to=2026-09-14")
-                .session(teacher))
+    var calendar = "/api/students/2/attendance/calendar?from=2026-09-14&to=2026-09-14";
+    mvc.perform(get(calendar).session(teacher))
         .andExpect(jsonPath("$[0].lessonDay").value(false))
-        .andExpect(jsonPath("$[0].absent").value(true));
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(true));
     accounting.closeDueDays();
     assertAccount(2, 15, 0);
     write(delete(manual), teacher, "")
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.changed").value(true));
     assertAccount(2, 0, 0);
+
+    mvc.perform(get(calendar).session(teacher))
+        .andExpect(jsonPath("$[0].unexcusedAbsence").value(false))
+        .andExpect(jsonPath("$[0].excusedAbsence").value(false));
 
     write(delete(path + "?date=2026-09-14"), teacher, "")
         .andExpect(jsonPath("$.changed").value(true));

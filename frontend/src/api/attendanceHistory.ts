@@ -119,8 +119,8 @@ export interface CalendarDay {
   date: string
   // Tag liegt in einem zugeordneten Unterrichtsblock und hat Unterricht
   lessonDay: boolean
-  // An diesem Tag gibt es Fehlminuten
-  absent: boolean
+  unexcusedAbsence: boolean
+  excusedAbsence: boolean
 }
 
 export function loadAttendanceCalendar(

@@ -21,6 +21,8 @@ import static de.feswiesbaden.attendance.service.AttendanceCalculation.manualPre
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.retracted;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.statusAt;
 import static de.feswiesbaden.attendance.service.AttendanceCalculation.wasPresent;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.withoutExcusals;
+import static de.feswiesbaden.attendance.service.AttendanceCalculation.withoutRevokedExcusals;
 
 import de.feswiesbaden.attendance.config.TimeConfig;
 import de.feswiesbaden.attendance.enums.AttendanceStatus;
@@ -395,14 +397,13 @@ public class AttendanceAccountingService {
       accounting.deletePlannedStatuses(studentId, date);
     }
     // Ohne protokollierte Entschuldigung gibt es vor Unterrichtsbeginn nichts abzurechnen
-    if (day.audits().stream().noneMatch(Audit::excusal)
+    if (day.audits().stream().noneMatch(AttendanceCalculation::isExcusal)
         && !lessonsStarted(date, day.slots(), day.now())) {
       return true;
     }
     var change =
-        new Change(
-            AuditEventType.EXCUSAL_REVOCATION, null, null, dayStart(date), actor.id(), null);
-    return reconcile(day.withoutExcusals(), List.of(change), null).changed() || planned;
+        new Change(AuditEventType.EXCUSAL_REVOCATION, null, null, dayStart(date), actor.id(), null);
+    return reconcile(day.withoutDayExcusals(), List.of(change), null).changed() || planned;
   }
 
   private static Change manualAbsenceChange(LocalDate date, Long staffId) {
@@ -561,7 +562,12 @@ public class AttendanceAccountingService {
         .subMap(from, false, until, !restoreAfterPeriod)
         .forEach((time, before) -> addStatusChange(changes, before, status, time, staffId));
     if (restoreAfterPeriod && !changes.isEmpty() && !original.containsKey(until)) {
-      addStatusChange(changes, status, statusAt(audits, until), until, staffId);
+      var restored = statusAt(audits, until);
+      if (restored != status) {
+        var type =
+            excused(status) ? AuditEventType.EXCUSAL_PERIOD_END : AuditEventType.STATUS_CHANGE;
+        changes.add(new Change(type, status, restored, until, staffId, null));
+      }
     }
     return changes;
   }
@@ -938,8 +944,9 @@ public class AttendanceAccountingService {
       LocalDateTime now,
       List<Slot> slots,
       AttendanceStudent student,
-      List<Audit> dayAudits,
+      List<Audit> audits,
       List<PlannedStatus> plannedStatuses) {
+    var dayAudits = withoutRevokedExcusals(audits);
     boolean planned = !slots.isEmpty() && !date.isBefore(berlinDate(student.createdAt()));
     if (!planned && dayAudits.isEmpty()) {
       return null;
@@ -1029,7 +1036,7 @@ public class AttendanceAccountingService {
     var days = new ArrayList<HistoryDay>();
     for (var day = weekStart; !day.isAfter(weekEnd); day = day.plusDays(1)) {
       var dayPlans = plannedStatuses.getOrDefault(day, List.of());
-      var dayAudits = audits.getOrDefault(day, List.of());
+      var dayAudits = withoutRevokedExcusals(audits.getOrDefault(day, List.of()));
       var excusals =
           dayAudits.stream()
               .filter(audit -> audit.excusalEndsAt() != null)
@@ -1114,19 +1121,22 @@ public class AttendanceAccountingService {
     var days = new ArrayList<CalendarDay>();
     for (var date = from; !date.isAfter(to); date = date.plusDays(1)) {
       var daySlots = lessons.on(date);
-      var dayAudits = audits.getOrDefault(date, List.of());
-      boolean absent = false;
+      var dayAudits = withoutRevokedExcusals(audits.getOrDefault(date, List.of()));
+      boolean unexcusedAbsence = false;
+      boolean excusedAbsence = false;
       if (!date.isAfter(today)) {
         if (daySlots.isEmpty() || hasOverlappingSlots(daySlots) || date.isBefore(joined)) {
-          absent = bookedUnexcused(dayAudits) + bookedExcused(dayAudits) > 0;
+          unexcusedAbsence = bookedUnexcused(dayAudits) > 0;
+          excusedAbsence = bookedExcused(dayAudits) > 0;
         } else {
           var timeline =
               includePlannedStatuses(dayAudits, plannedStatuses.getOrDefault(date, List.of()));
           var minutes = calculate(date, daySlots, timeline, now);
-          absent = minutes.unexcused() + minutes.excused() + manualAbsenceMinutes(dayAudits) > 0;
+          unexcusedAbsence = minutes.unexcused() + manualAbsenceMinutes(dayAudits) > 0;
+          excusedAbsence = minutes.excused() > 0;
         }
       }
-      days.add(new CalendarDay(date, !daySlots.isEmpty(), absent));
+      days.add(new CalendarDay(date, !daySlots.isEmpty(), unexcusedAbsence, excusedAbsence));
     }
     return days;
   }
@@ -1147,7 +1157,8 @@ public class AttendanceAccountingService {
   }
 
   /** Ein Kalendertag des Schülerprofils mit Unterrichts- und Fehlzeitkennzeichen */
-  public record CalendarDay(LocalDate date, boolean lessonDay, boolean absent) {}
+  public record CalendarDay(
+      LocalDate date, boolean lessonDay, boolean unexcusedAbsence, boolean excusedAbsence) {}
 
   /** Enthält die Tage einer Woche von Montag bis Sonntag */
   public record HistoryWeek(LocalDate startsOn, LocalDate endsOn, List<HistoryDay> days) {}
@@ -1622,7 +1633,7 @@ public class AttendanceAccountingService {
 
   /** Prüft, ob ein Tag Entschuldigungen oder Vormerkungen hat, die sich zurücknehmen lassen */
   private static boolean hasExcusals(List<Audit> audits, List<PlannedStatus> plannedStatuses) {
-    return !plannedStatuses.isEmpty() || audits.stream().anyMatch(Audit::excusal);
+    return !plannedStatuses.isEmpty() || audits.stream().anyMatch(AttendanceCalculation::isExcusal);
   }
 
   private Booking reconcile(Day day, Change change) {
@@ -1850,6 +1861,7 @@ public class AttendanceAccountingService {
         audits.stream()
             .filter(audit -> audit.attendanceId() != null)
             .collect(Collectors.groupingBy(Audit::attendanceId));
+    byAttendance.replaceAll((id, dayAudits) -> withoutRevokedExcusals(dayAudits));
     for (var attendance : attendances) {
       var dayAudits = byAttendance.getOrDefault(attendance.id(), List.of());
       if (!attendance.date().isAfter(resetDay)
@@ -1960,7 +1972,7 @@ public class AttendanceAccountingService {
     }
 
     /** Liefert den Tag ohne seine Entschuldigungen und Vormerkungen, wie nach deren Rücknahme */
-    Day withoutExcusals() {
+    Day withoutDayExcusals() {
       return new Day(
           plan,
           account,
@@ -1968,7 +1980,7 @@ public class AttendanceAccountingService {
           deletionDateId,
           slots,
           attendance,
-          Audit.withoutExcusals(audits),
+          withoutExcusals(audits),
           List.of(),
           now);
     }

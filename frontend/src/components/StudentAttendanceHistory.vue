@@ -32,6 +32,7 @@ import GermanTimeInput from '@/components/GermanTimeInput.vue'
 import PageError from '@/components/PageError.vue'
 import { confirmAction } from '@/confirm'
 import {
+  addDays,
   berlinTime,
   formatCalendarWeek,
   formatTime,
@@ -41,6 +42,7 @@ import {
   todayInBerlin
 } from '@/dateTime'
 import {
+  EXCUSE_DEADLINE_DAYS,
   confirmLateExcuse,
   isExcusingStatus,
   withLateExcuseWarning
@@ -80,7 +82,9 @@ function canSelectDay(entry: HistoryDay) {
 
 // Vereinfachung: „heute“ gilt ab dem Laden. Über Mitternacht offene Profile
 // rechnen bis zum Neuladen mit dem Vortag
-const today = toCalendarDate(todayInBerlin())!
+const todayIso = todayInBerlin()
+const today = toCalendarDate(todayIso)!
+const latestOverdueDate = addDays(todayIso, -EXCUSE_DEADLINE_DAYS)
 const lastPreview = new Date(today)
 const daysUntilSunday = (7 - today.getDay()) % 7
 lastPreview.setDate(today.getDate() + daysUntilSunday + 14)
@@ -326,15 +330,17 @@ function levelLabel(entry: HistoryDay) {
     : 'Teilweise unentschuldigt'
 }
 
+function hasOldAbsence(entry: HistoryDay) {
+  return (
+    entry.date <= latestOverdueDate &&
+    (entry.fullAbsence === 'ABWESEND' || (entry.unexcusedMinutes ?? 0) > 0)
+  )
+}
+
 function rowClass(entry: HistoryDay) {
-  const tone =
-    entry.absenceLevel === 'FULL'
-      ? 'history-full'
-      : entry.absenceLevel === 'PARTIAL'
-        ? 'history-partial'
-        : ''
   return {
-    [tone]: Boolean(tone),
+    'history-partial': entry.absenceLevel === 'PARTIAL',
+    'history-overdue': hasOldAbsence(entry),
     'history-editable': canSelectDay(entry),
     'history-selected': entry.date === selectedDay.value
   }
@@ -342,12 +348,13 @@ function rowClass(entry: HistoryDay) {
 
 // Kalendermarkierungen: Unterrichtstage, Tage mit Fehlzeiten, blockfreie Tage
 const calendarDays = ref(new Map<string, CalendarDay>())
-const loadedMonths = new Set<string>()
+const loadedMonths = new Map<string, symbol>()
 
 async function loadCalendarMonth(year: number, month: number) {
   const key = `${props.studentId}/${year}-${month}`
   if (loadedMonths.has(key)) return
-  loadedMonths.add(key)
+  const request = Symbol()
+  loadedMonths.set(key, request)
   const from = new Date(year, month - 2, 1)
   const to = new Date(year, month + 1, 0)
   try {
@@ -356,12 +363,13 @@ async function loadCalendarMonth(year: number, month: number) {
       toIsoDate(from),
       toIsoDate(to)
     )
+    if (loadedMonths.get(key) !== request) return
     const next = new Map(calendarDays.value)
     for (const entry of days) next.set(entry.date, entry)
     calendarDays.value = next
   } catch {
     // Ohne Markierungen bleibt der Kalender voll bedienbar
-    loadedMonths.delete(key)
+    if (loadedMonths.get(key) === request) loadedMonths.delete(key)
   }
 }
 
@@ -377,10 +385,20 @@ function calendarMark(date: { year: number; month: number; day: number }) {
     toIsoDate(new Date(date.year, date.month, date.day))
   )
   if (!entry) return {}
-  if (entry.absent)
+  if (entry.unexcusedAbsence && entry.excusedAbsence)
     return {
-      class: 'calendar-day calendar-day--absent',
-      title: 'Fehlminuten vorhanden'
+      class: 'calendar-day calendar-day--mixed',
+      title: 'Unentschuldigte und entschuldigte Fehlzeit'
+    }
+  if (entry.unexcusedAbsence)
+    return {
+      class: 'calendar-day calendar-day--unexcused',
+      title: 'Unentschuldigte Fehlzeit'
+    }
+  if (entry.excusedAbsence)
+    return {
+      class: 'calendar-day calendar-day--excused',
+      title: 'Entschuldigte Fehlzeit'
     }
   if (entry.lessonDay)
     return { class: 'calendar-day calendar-day--lesson', title: 'Unterricht' }
@@ -404,6 +422,7 @@ watch(
       loadingWeek.value = false
       return
     }
+    if (previous?.[0] !== id) calendarDays.value.clear()
     if (previous?.[0] !== id || previous?.[2] !== props.revision)
       loadedMonths.clear()
     void loadCalendarMonth(date.getFullYear(), date.getMonth() + 1)
@@ -615,6 +634,7 @@ async function submitDay() {
             :disabled="saving"
             show-icon
             show-week
+            select-other-months
             @month-change="loadCalendarMonth($event.year, $event.month)"
           >
             <template #date="{ date }">
@@ -626,7 +646,12 @@ async function submitDay() {
                   <span class="calendar-day calendar-day--lesson" />Unterricht
                 </li>
                 <li>
-                  <span class="calendar-day calendar-day--absent" />Fehlminuten
+                  <span class="calendar-day calendar-day--unexcused" />
+                  Unentschuldigt
+                </li>
+                <li>
+                  <span class="calendar-day calendar-day--excused" />
+                  Entschuldigt
                 </li>
                 <li>
                   <span class="calendar-day calendar-day--free" />Kein
@@ -672,6 +697,11 @@ async function submitDay() {
         {{ formatCalendarWeek(week.startsOn) }} ·
         {{ formatDay(week.startsOn) }} bis {{ formatDay(week.endsOn) }}
       </h3>
+      <Tag
+        v-if="visibleDays.some(hasOldAbsence)"
+        class="history-legend"
+        :value="`Liegt ${EXCUSE_DEADLINE_DAYS} Tage oder länger zurück`"
+      />
       <div class="history-table">
         <DataTable
           :value="visibleDays"
@@ -1066,6 +1096,8 @@ async function submitDay() {
 }
 
 .calendar-day {
+  --calendar-unexcused: #ffb1b1;
+  --calendar-excused: #fff0a8;
   display: grid;
   place-items: center;
   width: 2rem;
@@ -1078,10 +1110,27 @@ async function submitDay() {
   color: #17406e;
 }
 
-.calendar-day--absent {
-  background: #ffd9a8;
+.calendar-day--unexcused,
+.calendar-day--excused,
+.calendar-day--mixed {
   color: var(--warning);
   font-weight: 700;
+}
+
+.calendar-day--unexcused {
+  background: var(--calendar-unexcused);
+}
+
+.calendar-day--excused {
+  background: var(--calendar-excused);
+}
+
+.calendar-day--mixed {
+  background: linear-gradient(
+    to right,
+    var(--calendar-unexcused) 50%,
+    var(--calendar-excused) 50%
+  );
 }
 
 .calendar-day--free {
@@ -1142,6 +1191,13 @@ async function submitDay() {
   max-width: 8rem;
 }
 
+.history-legend {
+  margin-bottom: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 0.75rem;
+}
+
 .history-table {
   overflow-x: auto;
   border: 1px solid var(--line);
@@ -1158,16 +1214,16 @@ async function submitDay() {
   white-space: normal;
 }
 
-.history-table :deep(.history-full) {
-  --history-row-background: #fff0ef;
-}
-
 .history-table :deep(.history-partial) {
   --history-row-background: var(--warning-soft);
 }
 
-.history-table :deep(.history-full > td),
-.history-table :deep(.history-partial > td) {
+.history-table :deep(.history-overdue) {
+  --history-row-background: var(--danger-soft);
+}
+
+.history-table :deep(.history-partial > td),
+.history-table :deep(.history-overdue > td) {
   background: var(--history-row-background);
 }
 

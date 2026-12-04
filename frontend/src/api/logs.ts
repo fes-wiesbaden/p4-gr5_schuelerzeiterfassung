@@ -40,7 +40,8 @@ export const EVENT_LABELS = {
   MANUAL_ABSENCE_MINUTES: 'Manuelle Fehlminuten',
   LESSON_CANCELLATION: 'Unterrichtsausfall',
   TIMED_EXCUSAL: 'Zeitlich befristete Entschuldigung',
-  EXCUSAL_REVOCATION: 'Rücknahme von Entschuldigungen'
+  EXCUSAL_REVOCATION: 'Rücknahme von Entschuldigungen',
+  EXCUSAL_PERIOD_END: 'Ende eines Entschuldigungszeitraums'
 } as const
 
 export type AuditEventType = keyof typeof EVENT_LABELS

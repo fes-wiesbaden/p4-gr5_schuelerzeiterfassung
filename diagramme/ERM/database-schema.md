@@ -360,7 +360,7 @@ Statuswechsel, Kontodeltas, Ereignisart und optionalen Auslöser.
 | `student_id` | `BIGINT` | not null, foreign key to `student.id` | `101` |
 | `attendance_id` | `BIGINT` | nullable, foreign key to `attendance.id`; set for normal attendance audits | `900` |
 | `deletion_date_id` | `BIGINT` | not null, foreign key to `deletion_date.id` | `5` |
-| `event_type` | `ENUM('SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'TIMED_EXCUSAL', 'LESSON_CANCELLATION', 'EXCUSAL_REVOCATION')` | not null; `MANUAL_ABSENCE_MINUTES` und `TIMED_EXCUSAL` seit V7, `LESSON_CANCELLATION` seit V10, `EXCUSAL_REVOCATION` seit V14 | `STATUS_CHANGE` |
+| `event_type` | `ENUM('SCAN', 'STATUS_CHANGE', 'DAILY_CLOSE', 'ACCOUNT_RESET', 'MANUAL_ABSENCE_MINUTES', 'TIMED_EXCUSAL', 'LESSON_CANCELLATION', 'EXCUSAL_REVOCATION', 'EXCUSAL_PERIOD_END')` | not null; `MANUAL_ABSENCE_MINUTES` und `TIMED_EXCUSAL` seit V7, `LESSON_CANCELLATION` seit V10, `EXCUSAL_REVOCATION` seit V14 | `STATUS_CHANGE` |
 | `changed_by_staff_id` | `BIGINT` | nullable, foreign key to `staff.id` | `1` |
 | `terminal_id` | `INT` | nullable, foreign key to `terminal.terminal_id` | `NULL` |
 | `old_status` | same enum as `attendance.status` | nullable; set only with `new_status` | `ANWESEND` |
@@ -378,10 +378,10 @@ Statuswechsel, Kontodeltas, Ereignisart und optionalen Auslöser.
 Normale Audits setzen `attendance_id`; `ACCOUNT_RESET` lässt sie leer. Bei
 gesetzter Attendance muss deren Schüler mit `student_id` übereinstimmen.
 `SCAN` setzt nur `terminal_id`; `STATUS_CHANGE`, `ACCOUNT_RESET`,
-`MANUAL_ABSENCE_MINUTES`, `TIMED_EXCUSAL`, `LESSON_CANCELLATION` und
-`EXCUSAL_REVOCATION` setzen nur `changed_by_staff_id`; `DAILY_CLOSE` setzt
-keine der beiden Referenzen. Der `event_type` beschreibt den Vorgang; die
-nullable Foreign Keys zeigen den Auslöser.
+`MANUAL_ABSENCE_MINUTES`, `TIMED_EXCUSAL`, `LESSON_CANCELLATION`,
+`EXCUSAL_REVOCATION` und `EXCUSAL_PERIOD_END` setzen nur `changed_by_staff_id`;
+`DAILY_CLOSE` setzt keine der beiden Referenzen. Der `event_type` beschreibt
+den Vorgang. Die optionalen Fremdschlüssel zeigen den Auslöser.
 
 Nur `TIMED_EXCUSAL` füllt die drei `excusal_*`-Spalten und setzt keinen
 Statuswechsel; das sichert ein DB-CHECK aus V7. `MANUAL_ABSENCE_MINUTES` bucht
@@ -390,9 +390,10 @@ mit negativem Delta. `LESSON_CANCELLATION` hält die Neuberechnung nach dem
 Eintragen oder Zurücknehmen eines Unterrichtsausfalls fest.
 `EXCUSAL_REVOCATION` nimmt alle früheren Entschuldigungen desselben Tages
 zurück: Die Anwendung blendet entschuldigende Statuswechsel, befristete
-Entschuldigungen und das anschließende Rücksetzen beim Lesen aus, behält aber
-ihre Minutendeltas. Die Zeilen selbst bleiben unverändert; Vormerkungen des
-Tages werden gelöscht.
+Entschuldigungen und die als `EXCUSAL_PERIOD_END` protokollierten
+automatischen Rücksetzungen beim Lesen aus. Die Minutendeltas bleiben in
+der Berechnung erhalten. Die Zeilen selbst bleiben unverändert; Vormerkungen
+des Tages werden gelöscht.
 
 Bei einem Statuswechsel sind `old_status` und `new_status` gesetzt. Ohne
 Statuswechsel sind beide `NULL`. Ein normales Audit muss einen Statuswechsel,

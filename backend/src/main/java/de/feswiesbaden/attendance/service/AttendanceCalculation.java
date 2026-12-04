@@ -101,7 +101,59 @@ final class AttendanceCalculation {
 
   /** Prüft, ob der Status zum entschuldigten Minutenkonto beiträgt */
   static boolean excused(AttendanceStatus status) {
-    return status != null && status.excused();
+    return status == AttendanceStatus.ENTSCHULDIGT
+        || status == AttendanceStatus.MIT_ATTEST_ENTSCHULDIGT
+        || status == AttendanceStatus.BETRIEBLICH_ENTSCHULDIGT;
+  }
+
+  /**
+   * Blendet Entschuldigungen aus, die ein späteres Rücknahmeprotokoll desselben Tages aufhebt. Sie
+   * behalten ihre Minutendeltas, damit die gebuchten Summen stimmen
+   */
+  static List<Audit> withoutRevokedExcusals(List<Audit> audits) {
+    var lastRevocation =
+        audits.stream()
+            .filter(audit -> audit.type() == AuditEventType.EXCUSAL_REVOCATION)
+            .mapToLong(Audit::id)
+            .max();
+    return lastRevocation.isPresent()
+        ? withoutExcusalsBefore(audits, lastRevocation.getAsLong())
+        : audits;
+  }
+
+  /** Blendet alle Entschuldigungen der bereits geladenen Protokolle eines Tages aus */
+  static List<Audit> withoutExcusals(List<Audit> dayAudits) {
+    return withoutExcusalsBefore(dayAudits, Long.MAX_VALUE);
+  }
+
+  private static List<Audit> withoutExcusalsBefore(List<Audit> audits, long auditId) {
+    return audits.stream()
+        .map(audit -> audit.id() < auditId && isExcusal(audit) ? withoutStatusChange(audit) : audit)
+        .toList();
+  }
+
+  /** Prüft, ob das Protokoll Teil einer wirksamen Entschuldigung ist */
+  static boolean isExcusal(Audit audit) {
+    return audit.excusalEndsAt() != null
+        || (audit.status() != null && audit.type() == AuditEventType.EXCUSAL_PERIOD_END)
+        || (audit.type() == AuditEventType.STATUS_CHANGE && excused(audit.status()));
+  }
+
+  /**
+   * Behält von einer zurückgenommenen Entschuldigung nur die gebuchten Minutendeltas. Status und
+   * Vorstatus entfallen gemeinsam, da ein Statuswechsel immer beide setzt
+   */
+  private static Audit withoutStatusChange(Audit audit) {
+    return new Audit(
+        audit.id(),
+        audit.attendanceId(),
+        audit.deletionDateId(),
+        audit.type(),
+        audit.occurredAt(),
+        null,
+        audit.unexcusedDelta(),
+        audit.excusedDelta(),
+        null);
   }
 
   /** Liefert die Statusereignisse nach Ereigniszeit und bei Gleichstand nach Audit-ID sortiert */
@@ -267,8 +319,9 @@ final class AttendanceCalculation {
 
   /** Prüft, ob eine Lehrkraft die Anwesenheit händisch gesetzt hat */
   static boolean manualPresence(Audit audit) {
-    return audit.type() == AuditEventType.STATUS_CHANGE
-        && audit.status() == AttendanceStatus.ANWESEND;
+    return audit.status() == AttendanceStatus.ANWESEND
+        && (audit.type() == AuditEventType.STATUS_CHANGE
+            || audit.type() == AuditEventType.EXCUSAL_PERIOD_END);
   }
 
   /**
