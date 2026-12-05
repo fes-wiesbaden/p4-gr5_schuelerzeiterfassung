@@ -113,22 +113,24 @@ public class AttendanceAccountingRepository {
         timetableId);
   }
 
-  /** Lädt die als ausgefallen markierten Unterrichtszeiten der Klasse */
-  public List<Cancellation> findCancellations(Long classId) {
+  /** Lädt die als ausgefallen markierten Unterrichtszeiten einer Klasse im Blockplan */
+  public List<Cancellation> findCancellations(Long classId, Long blockPlanId) {
     return jdbc.query(
         "SELECT lesson_date, start_time, end_time FROM lesson_cancellation WHERE class_id = ?"
-            + " ORDER BY lesson_date, start_time",
+            + " AND block_plan_id = ? ORDER BY lesson_date, start_time",
         (row, index) ->
             new Cancellation(
                 row.getObject("lesson_date", LocalDate.class),
                 row.getTime("start_time").toLocalTime(),
                 row.getTime("end_time").toLocalTime()),
-        classId);
+        classId,
+        blockPlanId);
   }
 
   /** Speichert einen Unterrichtsausfall mit einer Kopie der Unterrichtszeit */
   public void insertCancellation(
       Long classId,
+      Long blockPlanId,
       LocalDate date,
       LocalTime startsAt,
       LocalTime endsAt,
@@ -136,9 +138,10 @@ public class AttendanceAccountingRepository {
       LocalDateTime now) {
     jdbc.update(
         "INSERT INTO lesson_cancellation"
-            + " (class_id, lesson_date, start_time, end_time, created_by, created_at)"
-            + " VALUES (?, ?, ?, ?, ?, ?)",
+            + " (class_id, block_plan_id, lesson_date, start_time, end_time, created_by, created_at)"
+            + " VALUES (?, ?, ?, ?, ?, ?, ?)",
         classId,
+        blockPlanId,
         date,
         startsAt,
         endsAt,
@@ -147,10 +150,13 @@ public class AttendanceAccountingRepository {
   }
 
   /** Entfernt den gespeicherten Ausfall, der am Datum um startsAt beginnt */
-  public void deleteCancellation(Long classId, LocalDate date, LocalTime startsAt) {
+  public void deleteCancellation(
+      Long classId, Long blockPlanId, LocalDate date, LocalTime startsAt) {
     jdbc.update(
-        "DELETE FROM lesson_cancellation WHERE class_id = ? AND lesson_date = ? AND start_time = ?",
+        "DELETE FROM lesson_cancellation WHERE class_id = ? AND block_plan_id = ?"
+            + " AND lesson_date = ? AND start_time = ?",
         classId,
+        blockPlanId,
         date,
         startsAt);
   }

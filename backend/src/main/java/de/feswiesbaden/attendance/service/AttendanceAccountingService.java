@@ -1415,11 +1415,11 @@ public class AttendanceAccountingService {
     if (cancel) {
       for (var slot : added) {
         accounting.insertCancellation(
-            classId, date, slot.startsAt(), slot.endsAt(), actor.id(), now);
+            classId, plan.planId(), date, slot.startsAt(), slot.endsAt(), actor.id(), now);
       }
     } else {
       for (var cancellation : recorded) {
-        accounting.deleteCancellation(classId, date, cancellation.startsAt());
+        accounting.deleteCancellation(classId, plan.planId(), date, cancellation.startsAt());
       }
     }
     var today = berlinDate(now);
@@ -1465,7 +1465,7 @@ public class AttendanceAccountingService {
         plan,
         periods,
         accounting.findSlots(plan.timetableId(), lock),
-        accounting.findCancellations(plan.classId()));
+        accounting.findCancellations(plan.classId(), plan.planId()));
   }
 
   /**

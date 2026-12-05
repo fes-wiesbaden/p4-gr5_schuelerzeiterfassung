@@ -773,6 +773,13 @@ class PlanningApiIntegrationTest extends IntegrationTestBase {
             + " VALUES (10, '26TEST-KORREKTUR', 1, 1, 2)");
     write(post("/api/planning/classes/10/blocks"), admin, "{\"blockId\":2}")
         .andExpect(status().isNoContent());
+    String cancellation = "/api/planning/classes/10/lesson-cancellations";
+    String lesson = "{\"date\":\"2026-09-21\",\"startsAt\":\"07:30\"}";
+    String week = "/api/planning/classes/10/week?date=2026-09-21";
+    write(post(cancellation), admin, lesson).andExpect(jsonPath("$.changed").value(true));
+    mvc.perform(get(week).session(admin))
+        .andExpect(jsonPath("$[0].lessons[0].cancelled").value(true));
+
     String emptyClass = "/api/planning/classes/10/block-plan-correction";
     write(post(emptyClass), admin, body).andExpect(status().isNoContent());
     write(post(emptyClass), admin, body)
@@ -791,6 +798,24 @@ class PlanningApiIntegrationTest extends IntegrationTestBase {
                 "SELECT COUNT(*) FROM attendance_audit WHERE event_type = 'ACCOUNT_RESET'",
                 Integer.class))
         .isZero();
+
+    Long targetBlock =
+        createdId(
+            write(
+                post("/api/planning/block-plans/" + target + "/blocks"),
+                admin,
+                "{\"startsOn\":\"2026-09-21\",\"endsOn\":\"2026-09-25\"}"));
+    write(post("/api/planning/classes/10/blocks"), admin, "{\"blockId\":" + targetBlock + "}")
+        .andExpect(status().isNoContent());
+    mvc.perform(get(week).session(admin))
+        .andExpect(jsonPath("$[0].lessons[0].cancelled").value(false));
+    write(post(cancellation), admin, lesson).andExpect(jsonPath("$.changed").value(true));
+    write(delete(cancellation + "?date=2026-09-21&startsAt=07:30"), admin, "")
+        .andExpect(jsonPath("$.changed").value(true));
+    assertThat(
+            jdbc.queryForList(
+                "SELECT block_plan_id FROM lesson_cancellation WHERE class_id = 10", Long.class))
+        .containsExactly(1L);
   }
 
   /** Lehnt den Planwechsel vor Planende ab und führt ihn danach mit Abschlussreset aus */
