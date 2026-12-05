@@ -43,7 +43,7 @@ import GermanTimeInput from '@/components/GermanTimeInput.vue'
 import PageError from '@/components/PageError.vue'
 import TimetableGrid from '@/components/TimetableGrid.vue'
 import { confirmAction } from '@/confirm'
-import { formatDate, formatTime } from '@/dateTime'
+import { formatDate, formatTime, todayInBerlin } from '@/dateTime'
 import { showNotice } from '@/notice'
 import { useAuthStore } from '@/stores/auth'
 
@@ -149,12 +149,14 @@ const nextPlanCandidates = computed(
       (plan) => classPlan.value && plan.startsOn > classPlan.value.endsOn
     ) ?? []
 )
-const correctionPlans = computed(
-  () =>
+const correctionPlans = computed(() => {
+  const today = todayInBerlin()
+  return (
     overview.value?.blockPlans.filter(
-      (plan) => plan.id !== classPlan.value?.id
+      (plan) => plan.id !== classPlan.value?.id && plan.endsOn >= today
     ) ?? []
-)
+  )
+})
 
 function classCodes(classIds: number[]): string {
   const codes = classIds

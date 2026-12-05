@@ -91,6 +91,7 @@ describe('SchedulePlanningView', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     fetchMock.mockReset()
   })
 
@@ -311,10 +312,23 @@ describe('SchedulePlanningView', () => {
     expect(panel.get('[data-date="2027-06-30"]').classes()).toContain('betrieb')
   })
 
-  it('korrigiert den aktuellen Blockplan nach Bestätigung auf einen überlappenden Plan', async () => {
+  it('bietet zur Korrektur nur gültige Alternativen an und speichert den gewählten Plan', async () => {
+    vi.setSystemTime(new Date('2026-12-30T23:15:00Z'))
+    const finishedPlan = {
+      ...overview.blockPlans[1]!,
+      id: 3,
+      name: 'Beendeter Blockplan',
+      endsOn: '2026-12-30',
+      blocks: []
+    }
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     fetchMock
-      .mockResolvedValueOnce(Response.json(overview))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...overview,
+          blockPlans: [...overview.blockPlans, finishedPlan]
+        })
+      )
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(
         Response.json({
@@ -336,7 +350,11 @@ describe('SchedulePlanningView', () => {
     const correction = panel
       .findAll('form')
       .find((form) => form.text().includes('Richtiger Blockplan'))!
-    await correction.get('select').setValue('2')
+    const target = correction.get('select')
+    expect(
+      target.findAll('option').map((option) => option.element.value)
+    ).toEqual(['2'])
+    await target.setValue('2')
     await correction.trigger('submit')
     await flushPromises()
 
