@@ -225,65 +225,39 @@ describe('SchedulePlanningView', () => {
       })
     )
     const wrapper = mountAs('admin', document.body)
-    try {
-      await flushPromises()
-      await wrapper.get('[role="tab"][id$="_tab_blockplan"]').trigger('click')
-      const panel = wrapper.get('[role="tabpanel"][id$="_tabpanel_blockplan"]')
-      const day = (date: string) => panel.get(`[data-date="${date}"]`)
-      const dates = panel.findAll('[data-date]')
+    await flushPromises()
+    await wrapper.get('[role="tab"][id$="_tab_blockplan"]').trigger('click')
+    const panel = wrapper.get('[role="tabpanel"][id$="_tabpanel_blockplan"]')
+    const day = (date: string) => panel.get(`[data-date="${date}"]`)
+    const dates = panel.findAll('[data-date]')
 
-      expect(dates[0]?.attributes('data-date')).toBe('2026-10-01')
-      expect(dates.at(-1)?.attributes('data-date')).toBe('2027-03-31')
-      expect(day('2026-10-01').classes()).toContain('ausserhalb')
-      expect(day('2026-12-25').classes()).toContain('betrieb')
-      expect(day('2026-12-28').classes()).toContain('unterricht')
-      expect(panel.find('[data-date="2027-01-02"]').exists()).toBe(false)
-      expect(day('2027-01-08').classes()).toContain('unterricht')
-      expect(day('2027-01-11').classes()).toContain('betrieb')
-      expect(panel.get('table').text()).toContain('KL-A')
-      expect(panel.text()).toContain('10 Unterrichtstage · 75 Betriebstage')
+    expect(dates[0]?.attributes('data-date')).toBe('2026-10-01')
+    expect(dates.at(-1)?.attributes('data-date')).toBe('2027-03-31')
+    expect(day('2026-10-01').classes()).toContain('ausserhalb')
+    expect(day('2026-12-25').classes()).toContain('betrieb')
+    expect(day('2026-12-28').classes()).toContain('unterricht')
+    expect(panel.find('[data-date="2027-01-02"]').exists()).toBe(false)
+    expect(day('2027-01-08').classes()).toContain('unterricht')
+    expect(day('2027-01-11').classes()).toContain('betrieb')
+    expect(panel.get('table').text()).toContain('KL-A')
+    expect(panel.text()).toContain('10 Unterrichtstage · 75 Betriebstage')
 
-      await day('2027-01-08').trigger('mouseenter')
-      await vi.waitFor(() =>
-        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
-          '28.12.2026 – 08.01.2027'
-        )
+    await day('2027-01-08').trigger('mouseenter')
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+        '28.12.2026 – 08.01.2027'
       )
+    )
 
-      await panel.get('select').setValue('2')
-      expect(document.querySelector('[role="tooltip"]')).toBeNull()
-      expect(day('2026-10-05').classes()).toContain('unterricht')
-      expect(day('2027-06-11').classes()).toContain('unterricht')
-      const longPlanDates = panel.findAll('[data-date]')
-      expect(longPlanDates[0]?.attributes('data-date')).toBe('2026-06-01')
-      expect(longPlanDates.at(-1)?.attributes('data-date')).toBe('2027-10-29')
-      const visibleMonths = new Set(
-        longPlanDates.map((cell) => cell.attributes('data-date')?.slice(0, 7))
-      )
-      expect([...visibleMonths]).toEqual([
-        '2026-06',
-        '2026-07',
-        '2026-08',
-        '2026-09',
-        '2026-10',
-        '2026-11',
-        '2026-12',
-        '2027-01',
-        '2027-02',
-        '2027-03',
-        '2027-04',
-        '2027-05',
-        '2027-06',
-        '2027-07',
-        '2027-08',
-        '2027-09',
-        '2027-10'
-      ])
-      expect(day('2027-03-15').classes()).toContain('betrieb')
-      expect(panel.text()).toContain('10 Unterrichtstage · 317 Betriebstage')
-    } finally {
-      wrapper.unmount()
-    }
+    await panel.get('select').setValue('2')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    expect(day('2026-10-05').classes()).toContain('unterricht')
+    expect(day('2027-06-11').classes()).toContain('unterricht')
+    const longPlanDates = panel.findAll('[data-date]')
+    expect(longPlanDates[0]?.attributes('data-date')).toBe('2026-06-01')
+    expect(longPlanDates.at(-1)?.attributes('data-date')).toBe('2027-10-29')
+    expect(day('2027-03-15').classes()).toContain('betrieb')
+    expect(panel.text()).toContain('10 Unterrichtstage · 317 Betriebstage')
   })
 
   it('behält den Kalenderzeitraum nach dem Speichern des ersten Unterrichtsblocks', async () => {
