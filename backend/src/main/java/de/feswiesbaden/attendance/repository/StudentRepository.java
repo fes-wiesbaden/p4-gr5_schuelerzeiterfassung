@@ -63,16 +63,14 @@ public class StudentRepository {
 
   /**
    * Liefert die Zuordnungen vorhandener Karten mit Schülername und Klassenkürzel. Die Verwaltung
-   * sieht alle Klassen, eine Lehrkraft nur die Klassen, die sie als Klassenleitung oder über eine
-   * Lehrzuordnung sehen darf
+   * sieht alle Klassen, eine Lehrkraft nur die Klassen unter ihrer Leitung
    */
   public List<RfidAssignment> findRfidAssignments(boolean administrator, Long staffId) {
     return jdbc.query(
         "SELECT s.id, CONCAT(s.last_name, ', ', s.first_name) AS student_name,"
             + " c.class_code, s.rfid_uid"
             + " FROM student s JOIN school_class c ON c.id = s.school_class_id"
-            + " WHERE s.rfid_uid IS NOT NULL AND "
-            + SchoolClassRepository.CLASS_ACCESS
+            + " WHERE s.rfid_uid IS NOT NULL AND (? OR c.class_teacher_id = ?)"
             + " ORDER BY c.class_code, s.last_name, s.first_name, s.id",
         (row, index) ->
             new RfidAssignment(
@@ -81,7 +79,6 @@ public class StudentRepository {
                 row.getString("class_code"),
                 row.getString("rfid_uid")),
         administrator,
-        staffId,
         staffId);
   }
 

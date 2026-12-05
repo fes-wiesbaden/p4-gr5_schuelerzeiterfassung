@@ -235,12 +235,12 @@ class MasterDataIntegrationTest extends IntegrationTestBase {
   }
 
   /**
-   * Prüft, dass Lehrkräfte nur Kartenzuordnungen ihrer zugänglichen Klassen lesen und die
-   * Verwaltung die aller Klassen
+   * Prüft, dass Lehrkräfte nur Kartenzuordnungen ihrer eigenen Klassen lesen und die Verwaltung die
+   * aller Klassen
    */
   @Test
   @ExtendWith(RfidLoggingExtension.class)
-  void readsRfidAssignmentsOnlyForAccessibleClasses(CapturedOutput output) throws Exception {
+  void readsRfidAssignmentsOnlyForOwnClasses(CapturedOutput output) throws Exception {
     String endpoint = "/api/students/rfid-uids";
     var teacher = staffSession("test.teacher.a");
     jdbc.update("UPDATE student SET rfid_uid = NULL WHERE id = 8");
@@ -278,7 +278,12 @@ class MasterDataIntegrationTest extends IntegrationTestBase {
                             "classCode", "26TEST-B",
                             "rfidUid", "TEST-UID-007"))));
     jdbc.update("INSERT INTO teacher_class (staff_id, school_class_id) VALUES (1, 2)");
-    mvc.perform(get(endpoint).session(teacher)).andExpect(jsonPath("$.length()").value(7));
+    mvc.perform(get("/api/students/7").session(teacher))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.rfidUid").doesNotExist());
+    mvc.perform(get(endpoint).session(teacher))
+        .andExpect(jsonPath("$.length()").value(6))
+        .andExpect(jsonPath("$[*].classCode", everyItem(is("26TEST-A"))));
     assertThat(output.getAll())
         .contains("Writing [[RfidAssignment")
         .doesNotContain("TEST-UID-007", "TEST-UID-005");
