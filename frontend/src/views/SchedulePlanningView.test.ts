@@ -169,7 +169,7 @@ describe('SchedulePlanningView', () => {
       false
     ])
     expect(panels[1]?.text()).toContain('30.06.2027')
-    expect(panels[1]?.text()).toContain('KL-A')
+    expect(panels[1]?.get('table').text()).toContain('KL-A')
 
     await tabs[2]?.trigger('click')
     expect(panels.map((panel) => panel.isVisible())).toEqual([
@@ -240,7 +240,6 @@ describe('SchedulePlanningView', () => {
     expect(panel.find('[data-date="2027-01-02"]').exists()).toBe(false)
     expect(day('2027-01-08').classes()).toContain('unterricht')
     expect(day('2027-01-11').classes()).toContain('betrieb')
-    expect(panel.get('table').text()).toContain('KL-A')
     expect(panel.text()).toContain('10 Unterrichtstage · 75 Betriebstage')
 
     await day('2027-01-08').trigger('mouseenter')
