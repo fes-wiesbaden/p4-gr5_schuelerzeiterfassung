@@ -74,8 +74,16 @@ onUnmounted(() => viewport.removeEventListener('change', updateViewport))
 watch(
   () => props.days[0]?.date,
   () => {
-    const index = props.days.findIndex((day) => day.date === today)
-    selectedDay.value = index >= 0 ? index : 0
+    const index = props.days.findIndex(
+      (day) => day.date === today && day.lessons.length
+    )
+    selectedDay.value =
+      index >= 0
+        ? index
+        : Math.max(
+            0,
+            props.days.findIndex((day) => day.lessons.length)
+          )
   },
   { immediate: true }
 )

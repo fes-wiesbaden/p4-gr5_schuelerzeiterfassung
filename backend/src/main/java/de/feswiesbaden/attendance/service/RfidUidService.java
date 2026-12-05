@@ -25,8 +25,8 @@ public class RfidUidService {
   }
 
   /**
-   * Liefert die RFID-Kartenzuordnungen der Schüler. Es gilt dieselbe Sichtbarkeit wie bei der
-   * Schülerliste: Die Verwaltung sieht alle Klassen, Lehrkräfte nur ihre zugänglichen
+   * Liefert der Verwaltung alle RFID-Kartenzuordnungen. Klassenleitungen erhalten nur die
+   * Zuordnungen ihrer eigenen Klassen
    */
   @Transactional(readOnly = true)
   public List<RfidAssignment> list() {

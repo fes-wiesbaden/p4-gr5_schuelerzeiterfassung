@@ -91,6 +91,7 @@ describe('SchedulePlanningView', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     fetchMock.mockReset()
   })
 
@@ -168,7 +169,7 @@ describe('SchedulePlanningView', () => {
       false
     ])
     expect(panels[1]?.text()).toContain('30.06.2027')
-    expect(panels[1]?.text()).toContain('KL-A')
+    expect(panels[1]?.get('table').text()).toContain('KL-A')
 
     await tabs[2]?.trigger('click')
     expect(panels.map((panel) => panel.isVisible())).toEqual([
@@ -178,6 +179,192 @@ describe('SchedulePlanningView', () => {
     ])
     expect(panels[2]?.text()).toContain('Block zuordnen')
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('zeigt die Werktage des gewählten Blockplans über den Jahreswechsel', async () => {
+    fetchMock.mockResolvedValue(
+      Response.json({
+        ...overview,
+        blockPlans: [
+          {
+            id: 1,
+            name: 'Winterplan',
+            startsOn: '2026-11-02',
+            endsOn: '2027-02-26',
+            deleteAfter: '2027-08-26',
+            blocks: [
+              {
+                id: 1,
+                startsOn: '2026-12-28',
+                endsOn: '2027-01-08',
+                classIds: [1]
+              }
+            ]
+          },
+          {
+            id: 2,
+            name: 'Langer Blockplan',
+            startsOn: '2026-07-01',
+            endsOn: '2027-09-30',
+            deleteAfter: '2028-03-30',
+            blocks: [
+              {
+                id: 2,
+                startsOn: '2026-10-05',
+                endsOn: '2026-10-09',
+                classIds: []
+              },
+              {
+                id: 3,
+                startsOn: '2027-06-07',
+                endsOn: '2027-06-11',
+                classIds: []
+              }
+            ]
+          }
+        ]
+      })
+    )
+    const wrapper = mountAs('admin', document.body)
+    await flushPromises()
+    await wrapper.get('[role="tab"][id$="_tab_blockplan"]').trigger('click')
+    const panel = wrapper.get('[role="tabpanel"][id$="_tabpanel_blockplan"]')
+    const day = (date: string) => panel.get(`[data-date="${date}"]`)
+    const dates = panel.findAll('[data-date]')
+
+    expect(dates[0]?.attributes('data-date')).toBe('2026-10-01')
+    expect(dates.at(-1)?.attributes('data-date')).toBe('2027-03-31')
+    expect(day('2026-10-01').classes()).toContain('ausserhalb')
+    expect(day('2026-12-25').classes()).toContain('betrieb')
+    expect(day('2026-12-28').classes()).toContain('unterricht')
+    expect(panel.find('[data-date="2027-01-02"]').exists()).toBe(false)
+    expect(day('2027-01-08').classes()).toContain('unterricht')
+    expect(day('2027-01-11').classes()).toContain('betrieb')
+    expect(panel.text()).toContain('10 Unterrichtstage · 75 Betriebstage')
+
+    await day('2027-01-08').trigger('mouseenter')
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+        '28.12.2026 – 08.01.2027'
+      )
+    )
+
+    await panel.get('select').setValue('2')
+    expect(document.querySelector('[role="tooltip"]')).toBeNull()
+    expect(day('2026-10-05').classes()).toContain('unterricht')
+    expect(day('2027-06-11').classes()).toContain('unterricht')
+    const longPlanDates = panel.findAll('[data-date]')
+    expect(longPlanDates[0]?.attributes('data-date')).toBe('2026-06-01')
+    expect(longPlanDates.at(-1)?.attributes('data-date')).toBe('2027-10-29')
+    expect(day('2027-03-15').classes()).toContain('betrieb')
+    expect(panel.text()).toContain('10 Unterrichtstage · 317 Betriebstage')
+  })
+
+  it('behält den Kalenderzeitraum nach dem Speichern des ersten Unterrichtsblocks', async () => {
+    const plan = {
+      id: 1,
+      name: 'Schuljahr',
+      startsOn: '2026-07-01',
+      endsOn: '2027-06-30',
+      deleteAfter: '2027-12-30',
+      blocks: []
+    }
+    const block = { startsOn: '2027-01-11', endsOn: '2027-01-15' }
+    fetchMock
+      .mockResolvedValueOnce(Response.json({ ...overview, blockPlans: [plan] }))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...overview,
+          blockPlans: [{ ...plan, blocks: [{ ...block, id: 1, classIds: [] }] }]
+        })
+      )
+    const wrapper = mountAs('admin')
+    await flushPromises()
+    await wrapper.get('[role="tab"][id$="_tab_blockplan"]').trigger('click')
+    const panel = wrapper.get('[role="tabpanel"][id$="_tabpanel_blockplan"]')
+    const visibleDates = () =>
+      panel.findAll('[data-date]').map((cell) => cell.attributes('data-date'))
+    const before = visibleDates()
+    expect(before[0]).toBe('2026-06-01')
+    expect(before.at(-1)).toBe('2027-07-30')
+
+    const form = panel
+      .findAll('form')
+      .find((form) => form.text().includes('Unterrichtsblock hinzufügen'))!
+    expect(form.get('button[type="submit"]').text()).toBe(
+      'Unterrichtsblock speichern'
+    )
+    await form.get('input[aria-label="Beginn"]').setValue('11.01.2027')
+    await form.get('input[aria-label="Ende"]').setValue('15.01.2027')
+    await form.trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/planning/block-plans/1/blocks',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify(block) })
+    )
+    expect(visibleDates()).toEqual(before)
+    expect(panel.get('[data-date="2027-01-11"]').classes()).toContain(
+      'unterricht'
+    )
+    expect(panel.get('[data-date="2027-06-30"]').classes()).toContain('betrieb')
+  })
+
+  it('bietet zur Korrektur nur gültige Alternativen an und speichert den gewählten Plan', async () => {
+    vi.setSystemTime(new Date('2026-12-30T23:15:00Z'))
+    const finishedPlan = {
+      ...overview.blockPlans[1]!,
+      id: 3,
+      name: 'Beendeter Blockplan',
+      endsOn: '2026-12-30',
+      blocks: []
+    }
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    fetchMock
+      .mockResolvedValueOnce(
+        Response.json({
+          ...overview,
+          blockPlans: [...overview.blockPlans, finishedPlan]
+        })
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...overview,
+          classes: overview.classes.map((schoolClass) => ({
+            ...schoolClass,
+            blockPlanId: 2
+          }))
+        })
+      )
+    const wrapper = mountAs('admin')
+    await flushPromises()
+    await wrapper
+      .get('[role="tab"][id$="_tab_klassenplanung"]')
+      .trigger('click')
+    const panel = wrapper.get(
+      '[role="tabpanel"][id$="_tabpanel_klassenplanung"]'
+    )
+    const correction = panel
+      .findAll('form')
+      .find((form) => form.text().includes('Richtiger Blockplan'))!
+    const target = correction.get('select')
+    expect(
+      target.findAll('option').map((option) => option.element.value)
+    ).toEqual(['2'])
+    await target.setValue('2')
+    await correction.trigger('submit')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/planning/classes/1/block-plan-correction',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ expectedBlockPlanId: 1, nextBlockPlanId: 2 })
+      })
+    )
+    expect(panel.get('dl').text()).toContain('Fremder Blockplan')
   })
 
   it('lässt freie Blöcke zu und sperrt Überschneidungen desselben Stundenplans', async () => {

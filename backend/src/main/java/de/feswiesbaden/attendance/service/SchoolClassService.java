@@ -1,6 +1,7 @@
 package de.feswiesbaden.attendance.service;
 
 import static de.feswiesbaden.attendance.config.TimeConfig.berlinDate;
+import static de.feswiesbaden.attendance.config.TimeConfig.berlinToday;
 import static de.feswiesbaden.attendance.config.TimeConfig.utc;
 
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository;
@@ -197,6 +198,27 @@ public class SchoolClassService {
       throw new IllegalArgumentException("NEXT_PLAN_FINISHED");
     }
     resetAccounts(plan, actor.id(), true);
+    classes.replacePlan(classId, nextPlanId);
+  }
+
+  /** Korrigiert als Administrator die Planwahl einer Klasse ohne Anwesenheitshistorie */
+  @Transactional(isolation = Isolation.SERIALIZABLE)
+  public void correctBlockPlan(Long classId, Long expectedPlanId, Long nextPlanId) {
+    authorization.requireAdministrator();
+    var plan = lockExpectedPlan(classId, expectedPlanId);
+    if (plan.planId().equals(nextPlanId)) {
+      return;
+    }
+    if (classes.hasAttendanceHistory(classId)) {
+      throw new IllegalStateException("CLASS_HAS_ATTENDANCE_HISTORY");
+    }
+    var nextPlan =
+        blockPlans
+            .lockPlanDates(nextPlanId)
+            .orElseThrow(() -> new IllegalArgumentException("BLOCK_PLAN_NOT_FOUND"));
+    if (nextPlan.endsOn().isBefore(berlinToday(clock))) {
+      throw new IllegalStateException("NEXT_PLAN_FINISHED");
+    }
     classes.replacePlan(classId, nextPlanId);
   }
 

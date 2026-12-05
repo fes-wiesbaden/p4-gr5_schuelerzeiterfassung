@@ -6,7 +6,6 @@ import Button from 'primevue/button'
 import { loadClasses, type SchoolClass } from '@/api/attendance'
 import { errorText } from '@/api/client'
 import {
-  allCancelled,
   cancelLessons,
   loadClassSchedule,
   loadClassWeek,
@@ -129,19 +128,15 @@ function reloadPlan() {
   refreshWeek()
 }
 
-// Unterrichtsausfall: einzelne Stunde, ganzer Tag oder ganze Woche
+// Unterrichtsausfall: einzelne Stunde oder ganzer Tag
 const changing = ref(false)
 const cancelError = ref('')
 // Händische Fehlminuten an Tagen mit neuem Ausfall: bitte prüfen
 const manualHints = ref<ManualAbsenceHint[]>([])
 // Die nächste Wochenabfrage folgt auf einen gespeicherten Ausfall
 let reloadAfterSave = false
-const weekCancelled = computed(() =>
-  allCancelled(days.value.flatMap((day) => day.lessons))
-)
-
-function pastNote(dates: string[]) {
-  return dates.some((day) => day <= todayInBerlin())
+function pastNote(day: string) {
+  return day <= todayInBerlin()
     ? ' Bereits erfasste Fehlzeiten dieser Zeit werden neu berechnet.'
     : ''
 }
@@ -165,7 +160,7 @@ async function changeCancellation(
     )
   } finally {
     changing.value = false
-    // Auch nach einem Teilfehler zeigen Stundenplan und offene
+    // Auch nach einem Fehler zeigen Stundenplan und offene
     // Anwesenheitsansichten den Stand des Servers
     window.dispatchEvent(new Event('attendance:changed'))
     refreshWeek()
@@ -180,7 +175,7 @@ async function toggleLesson(day: string, lesson: ScheduledLesson) {
     if (
       !(await confirmAction({
         title: 'Ausfall zurücknehmen?',
-        message: `${label} findet wieder statt.${pastNote([day])}`,
+        message: `${label} findet wieder statt.${pastNote(day)}`,
         confirmLabel: 'Zurücknehmen'
       }))
     )
@@ -194,7 +189,7 @@ async function toggleLesson(day: string, lesson: ScheduledLesson) {
   if (
     !(await confirmAction({
       title: 'Stunde fällt aus?',
-      message: `${label} wird als Ausfall eingetragen. Dafür entstehen keine Fehlminuten.${pastNote([day])}`,
+      message: `${label} wird als Ausfall eingetragen. Dafür entstehen keine Fehlminuten.${pastNote(day)}`,
       confirmLabel: 'Als Ausfall eintragen'
     }))
   )
@@ -204,44 +199,31 @@ async function toggleLesson(day: string, lesson: ScheduledLesson) {
   }, `Ausfall eingetragen: ${label}.`)
 }
 
-async function toggleDays(dates: string[], cancel: boolean, scope: string) {
+async function toggleDay(day: string, cancel: boolean) {
   const id = classId.value
-  if (!id || !dates.length) return
+  if (!id) return
+  const label = formatDate(day)
   if (
     !(await confirmAction({
       title: cancel
-        ? `${scope}: Unterricht fällt aus?`
-        : `${scope}: Ausfall zurücknehmen?`,
+        ? `${label}: Unterricht fällt aus?`
+        : `${label}: Ausfall zurücknehmen?`,
       message: cancel
-        ? `Alle Stunden werden als Ausfall eingetragen. Dafür entstehen keine Fehlminuten.${pastNote(dates)}`
-        : `Alle Stunden finden wieder statt.${pastNote(dates)}`,
+        ? `Alle Stunden werden als Ausfall eingetragen. Dafür entstehen keine Fehlminuten.${pastNote(day)}`
+        : `Alle Stunden finden wieder statt.${pastNote(day)}`,
       confirmLabel: cancel ? 'Als Ausfall eintragen' : 'Zurücknehmen'
     }))
   )
     return
   await changeCancellation(
     async () => {
-      // Hinweise sofort sammeln, damit sie auch bei einem Teilfehler bleiben
-      for (const day of dates) {
-        if (cancel) manualHints.value.push(...(await cancelLessons(id, day)))
-        else await restoreLessons(id, day)
-      }
+      if (cancel) manualHints.value = await cancelLessons(id, day)
+      else await restoreLessons(id, day)
     },
     cancel
-      ? `${scope}: Ausfall eingetragen.`
-      : `${scope}: Ausfall zurückgenommen.`
+      ? `${label}: Ausfall eingetragen.`
+      : `${label}: Ausfall zurückgenommen.`
   )
-}
-
-function toggleDay(day: string, cancel: boolean) {
-  return toggleDays([day], cancel, formatDate(day))
-}
-
-function toggleWeek() {
-  const dates = days.value
-    .filter((day) => day.lessons.length)
-    .map((day) => day.date)
-  return toggleDays(dates, !weekCancelled.value, weekLabel.value)
 }
 
 function jumpToBlock(startsOn: string) {
@@ -455,31 +437,19 @@ onUnmounted(() => {
           @click="manualHints = []"
         />
       </div>
-      <div class="class-week__cancel">
-        <p>
-          <i class="pi pi-info-circle" aria-hidden="true" />
-          Fällt Unterricht aus? Klick auf eine Stunde, um sie für diesen Tag als
-          Ausfall zu markieren – ein weiterer Klick nimmt das zurück. Für
-          ausgefallene Stunden entstehen keine Fehlminuten.
-        </p>
-        <Button
-          type="button"
-          :label="
-            weekCancelled
-              ? 'Ausfall der ganzen Woche zurücknehmen'
-              : 'Ganze Woche fällt aus'
-          "
-          size="small"
-          outlined
-          :disabled="changing"
-          @click="toggleWeek"
-        />
-      </div>
+      <p
+        v-if="days.some((day) => day.lessons.length)"
+        class="class-week__cancel"
+      >
+        <i class="pi pi-info-circle" aria-hidden="true" />
+        Klick auf eine Stunde, um sie als Ausfall zu markieren. Ein weiterer
+        Klick nimmt den Ausfall zurück.
+      </p>
       <TimetableGrid
         :days="days"
         :periods="days[0]?.periods"
         :caption="`Wochenstundenplan für ${selectedClass?.classCode}`"
-        :busy="changing"
+        :busy="changing || loadingWeek"
         cancellable
         @toggle-lesson="toggleLesson"
         @toggle-day="toggleDay"
@@ -553,20 +523,12 @@ onUnmounted(() => {
 }
 
 .class-week__cancel {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
+  margin: 0;
   padding: 10px 14px;
   border-radius: 10px;
   background: var(--paper);
   color: var(--muted);
   font-size: 0.88rem;
-}
-
-.class-week__cancel p {
-  flex: 1 1 24rem;
   line-height: 1.4;
 }
 

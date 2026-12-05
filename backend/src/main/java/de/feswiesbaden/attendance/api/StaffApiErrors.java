@@ -108,6 +108,7 @@ class StaffApiErrors {
               "CLASS_CODE_ALREADY_EXISTS",
               "RFID_UID_ALREADY_ASSIGNED",
               "STUDENT_HAS_HISTORY",
+              "CLASS_HAS_ATTENDANCE_HISTORY",
               "CLASS_PLAN_CHANGED",
               "CLASS_HAS_REMAINING_SLOTS",
               "CLASS_NOT_FULLY_ACCOUNTED",
@@ -130,7 +131,7 @@ class StaffApiErrors {
               "ATTENDANCE_ALREADY_PRESENT",
               "OVERLAPPING_PLANNED_ATTENDANCE_STATUS" ->
           error(HttpStatus.CONFLICT, code);
-      case "NO_ACTIVE_EXPORT_BLOCK",
+      case "NO_EXPORT_BLOCK_DATA",
               "INVALID_EXPORT_SELECTION",
               "INVALID_TEACHER_PASSWORD",
               "INVALID_TERMINAL_NUMBER",

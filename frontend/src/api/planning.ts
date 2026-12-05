@@ -165,6 +165,19 @@ export async function changeBlockPlan(
   )
 }
 
+export async function correctBlockPlan(
+  classId: number,
+  expectedBlockPlanId: number,
+  nextBlockPlanId: number
+): Promise<void> {
+  await expectOk(
+    await postJson(`/api/planning/classes/${classId}/block-plan-correction`, {
+      expectedBlockPlanId,
+      nextBlockPlanId
+    })
+  )
+}
+
 // Liefert die Anzahl der Schüler, deren Konten zurückgesetzt wurden
 export async function resetAccounts(
   classId: number,

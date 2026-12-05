@@ -2308,7 +2308,7 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
 
   // CSV-Export
 
-  /** Prüft die drei Exportumfänge, den Berliner Blockbeginn und die Klassengrenze. */
+  /** Prüft die drei Exportumfänge, die CSV-Spalten und die Klassengrenze. */
   @Test
   void exportsBlockAttendanceAndEnforcesClassAccess() throws Exception {
     String export = "/api/attendance/export";
@@ -2348,11 +2348,14 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
         .first()
         .asString()
         .startsWith("\uFEFFKlasse;")
-        .endsWith("Unentschuldigte Fehltage;Entschuldigte Fehltage;Tagesdetails (Berliner Datum)");
+        .endsWith(
+            "Unentschuldigte Fehltage;Entschuldigte Fehltage;Blockplan (Berliner Datum);"
+                + "Unterrichtsblöcke und Tagesdetails (Berliner Datum)");
     assertThat(csv.lines().toList().getLast())
         .isEqualTo(
             "\"26TEST-A\";\"'=1+1\";\"Müller; \"\"Test\"\"\";15;165;0;0;1;0;"
-                + "\"2026-09-14 | ENTSCHULDIGT | 15 min unentschuldigt | 165 min entschuldigt"
+                + "\"2026-09-01 bis 2026-12-31\";\"2026-09-14 bis 2026-09-18: "
+                + "2026-09-14 | ENTSCHULDIGT | 15 min unentschuldigt | 165 min entschuldigt"
                 + " / 2026-09-15 | ABWESEND | 15 min unentschuldigt | 0 min entschuldigt\"");
 
     write(post(export), teacher, "{\"classes\":{\"1\":[]}}")
@@ -2366,8 +2369,8 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(content().string(containsString("Raum-B")));
     write(post(export), teacher, "{\"classes\":{\"3\":[]}}")
-        .andExpect(status().isBadRequest())
-        .andExpect(jsonPath("$.code").value("NO_ACTIVE_EXPORT_BLOCK"));
+        .andExpect(status().isOk())
+        .andExpect(content().string(containsString("2026-09-21 bis 2026-09-25: keine Tagesdaten")));
 
     setTime("2026-09-15T09:30:00Z");
     write(post(RESET), admin, "{\"expectedBlockPlanId\":1}").andExpect(status().isOk());
@@ -2375,6 +2378,36 @@ class AttendanceAccountingIntegrationTest extends IntegrationTestBase {
         .andExpect(status().isOk())
         .andExpect(content().string(containsString("\"Verspaetet\";0;0;0;0;0;0;")))
         .andExpect(content().string(containsString("2026-09-14 | ENTSCHULDIGT")));
+  }
+
+  /** Gliedert einen Plan ohne laufenden Block und hält die Aufbewahrungsfrist ein */
+  @Test
+  void exportsAllAssignedBlocksOfTheCurrentPlan() throws Exception {
+    jdbc.update(
+        "INSERT INTO block_assignment (id, block_plan_id, starts_on, ends_on) VALUES"
+            + " (10, 1, '2026-10-12', '2026-10-16'), (11, 1, '2026-11-02', '2026-11-06')");
+    jdbc.update(
+        "INSERT INTO class_block_assignment (school_class_id, block_assignment_id)"
+            + " VALUES (1, 10), (1, 11)");
+    var teacher = staffSession("test.teacher.a");
+    String export = "/api/attendance/export";
+    String selection = "{\"classes\":{\"1\":[1]}}";
+    setTime("2026-10-19T10:00:00Z");
+    write(post(export), teacher, selection)
+        .andExpect(status().isOk())
+        .andExpect(
+            content()
+                .string(
+                    containsString(
+                        "2026-09-14 bis 2026-09-18: 2026-09-14 | ABWESEND | 180 min unentschuldigt"
+                            + " | 0 min entschuldigt // 2026-10-12 bis 2026-10-16: 2026-10-12"
+                            + " | ABWESEND | 180 min unentschuldigt | 0 min entschuldigt"
+                            + " // 2026-11-02 bis 2026-11-06: keine Tagesdaten")));
+
+    setTime("2027-06-30T00:00:00Z");
+    write(post(export), teacher, selection)
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("NO_EXPORT_BLOCK_DATA"));
   }
 
   // Hilfsmethoden

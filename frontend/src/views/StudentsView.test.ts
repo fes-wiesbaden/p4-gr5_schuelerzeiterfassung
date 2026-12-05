@@ -19,6 +19,7 @@ function stubFetch(students: Student[] = []) {
       return Response.json({ id: 4 }, { status: 201 })
     if (url === '/api/classes') return Response.json(classes)
     if (url === '/api/staff-id') return Response.json(11)
+    if (url === '/api/students/rfid-uids') return Response.json([])
     return Response.json(students)
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -73,6 +74,12 @@ it('legt aus der Gesamtübersicht einen Schüler in einer verwaltbaren Klasse an
   const fetchMock = stubFetch()
   const wrapper = await mountAsTeacher()
 
+  expect(wrapper.text()).toContain('Keine Einträge vorhanden.')
+  expect(wrapper.find('details').exists()).toBe(false)
+  expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain(
+    '/api/students/rfid-uids'
+  )
+
   expect(wrapper.text()).toContain(
     'in deiner eigenen Klasse anlegen (Eigene Klasse).'
   )
@@ -120,6 +127,7 @@ it('sortiert nach unentschuldigten Fehlzeiten erst nach Tagen und findet Umlaute
   ])
   const wrapper = await mountAsTeacher()
   const names = () => wrapper.findAll('tbody th').map((cell) => cell.text())
+  expect(wrapper.get('details summary').text()).toBe('RFID-Karten anzeigen')
 
   await wrapper
     .findAll('th button.sort')

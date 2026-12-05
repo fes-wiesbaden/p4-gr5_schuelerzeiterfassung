@@ -25,9 +25,10 @@ describe('AppLayout Navigation', () => {
     ['admin', true],
     ['lehrkraft', false]
   ] as const)(
-    'zeigt %s die Hauptnavigation und den Verwaltungsbereich nur der Verwaltung',
-    (role, administration) => {
+    'zeigt %s auf Fachseiten die Hauptnavigation passend zur Rolle',
+    async (role, administration) => {
       useAuthStore().user = { name: 'Test', role }
+      await router.push('/live-anwesenheit')
       const wrapper = mount(AppLayout, {
         global: { plugins: [router, PrimeVue], stubs: ['RouterView'] }
       })
@@ -40,6 +41,31 @@ describe('AppLayout Navigation', () => {
       expect(wrapper.find('a[href="/personal"]').exists()).toBe(administration)
       expect(wrapper.get('a[href="/auswertungen"]').text()).toBe('CSV-Export')
       expect(wrapper.get('a[href="/logs"]').text()).toBe('Logs')
+    }
+  )
+
+  it.each([
+    ['admin', true],
+    ['lehrkraft', false]
+  ] as const)(
+    'zeigt %s am Hauptpfad das Dashboard ohne Seitenleiste',
+    (role, administration) => {
+      useAuthStore().user = { name: 'Test', role }
+      const wrapper = mount(AppLayout, {
+        global: { plugins: [router, PrimeVue], stubs: ['AttendanceAssistant'] }
+      })
+
+      expect(wrapper.get('h1').text()).toBe('Dashboard')
+      expect(wrapper.find('#app-sidebar').exists()).toBe(false)
+      expect(wrapper.find('[aria-controls="app-sidebar"]').exists()).toBe(false)
+      const links = wrapper.get('nav[aria-label="Anwendungsbereiche"]')
+      expect(links.get('a[href="/live-anwesenheit"]').text()).toBe(
+        'Live-Anwesenheit'
+      )
+      expect(links.get('a[href="/klassen"]').text()).toBe('Klassen')
+      expect(links.get('a[href="/schueler"]').text()).toBe('Schüler')
+      expect(links.find('a[href="/raeume"]').exists()).toBe(administration)
+      expect(links.find('a[href="/personal"]').exists()).toBe(administration)
     }
   )
 

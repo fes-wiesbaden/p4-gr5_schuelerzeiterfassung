@@ -10,6 +10,15 @@ import PageError from '@/components/PageError.vue'
 
 type Mode = 'class' | 'student' | 'group'
 
+const noExportDataMessage: Record<Mode, string> = {
+  class:
+    'Für die ausgewählte Klasse sind die Blockplandaten nicht mehr verfügbar.',
+  student:
+    'Für den ausgewählten Schüler sind die Blockplandaten nicht mehr verfügbar.',
+  group:
+    'Für mindestens einen Schüler der Gruppe sind die Blockplandaten nicht mehr verfügbar.'
+}
+
 const classes = ref<SchoolClass[]>([])
 const students = ref<Record<number, Student[]>>({})
 const mode = ref<Mode>('class')
@@ -78,7 +87,8 @@ async function download() {
   downloading.value = true
   try {
     const response = await expectOk(
-      await postJson('/api/attendance/export', { classes: selection.value })
+      await postJson('/api/attendance/export', { classes: selection.value }),
+      { NO_EXPORT_BLOCK_DATA: noExportDataMessage[mode.value] }
     )
     const url = URL.createObjectURL(await response.blob())
     const link = document.createElement('a')
@@ -101,8 +111,9 @@ async function download() {
   <section>
     <h1>CSV-Export</h1>
     <p>
-      Die CSV enthält die Tagesanwesenheiten vom Beginn des laufenden Blocks bis
-      heute und die aktuellen Minutenkonten.
+      Die CSV enthält die aktuellen Minutenkonten und den zugeordneten Blockplan
+      jeder ausgewählten Klasse. Die Tagesanwesenheiten bis heute sind nach
+      Unterrichtsblöcken gruppiert.
     </p>
     <PageError :message="error" />
     <p v-if="loading" role="status">Daten werden geladen …</p>

@@ -1,6 +1,6 @@
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import PrimeVue from 'primevue/config'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 
 import TimetableGrid from './TimetableGrid.vue'
 
@@ -29,6 +29,8 @@ it('markiert ausgefallene Stunden und meldet Klicks auf Stunde und Tag', async (
   })
 
   const lessons = wrapper.findAll('button.week-grid__toggle')
+  expect(lessons[0]?.text()).not.toContain('Als Ausfall markieren')
+  expect(lessons[1]?.text()).not.toContain('Ausfall zurücknehmen')
   expect(lessons.map((lesson) => lesson.attributes('aria-pressed'))).toEqual([
     'false',
     'true'
@@ -44,6 +46,31 @@ it('markiert ausgefallene Stunden und meldet Klicks auf Stunde und Tag', async (
   expect(day.attributes('aria-label')).toBe('Ganzer Tag fällt aus: Montag')
   await day.trigger('click')
   expect(wrapper.emitted('toggleDay')).toEqual([['2026-11-23', true]])
+})
+
+it('öffnet mobil einen Unterrichtstag, wenn der erste Wochentag frei ist', async () => {
+  const media = window.matchMedia('(max-width: 44rem)')
+  vi.stubGlobal('matchMedia', () => ({ ...media, matches: true }))
+  const wrapper = mount(TimetableGrid, {
+    props: {
+      days: [
+        { date: '2026-09-14', lessons: [] },
+        {
+          date: '2026-09-15',
+          lessons: [{ startsAt: '08:00', endsAt: '08:45', roomNumber: 'A 213' }]
+        }
+      ],
+      caption: 'Wochenstundenplan',
+      cancellable: true
+    },
+    global: { plugins: [PrimeVue] }
+  })
+
+  await flushPromises()
+  expect(
+    wrapper.get('[aria-label="Di · Dienstag"]').attributes('aria-pressed')
+  ).toBe('true')
+  expect(wrapper.get('button.week-grid__toggle').text()).toContain('Raum A 213')
 })
 
 it('zeigt nummerierte Freistunden und trennt Unterrichtszeiten durch Pausen', () => {

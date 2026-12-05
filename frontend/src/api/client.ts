@@ -163,7 +163,9 @@ export const API_ERRORS: Record<string, string> = {
     'Der aktuelle Blockplan oder einer seiner Blöcke ist noch nicht beendet.',
   NEXT_PLAN_OVERLAPS_CURRENT_PLAN:
     'Der Folgeplan muss nach dem Ende des aktuellen Blockplans beginnen.',
-  NEXT_PLAN_FINISHED: 'Der gewählte Folgeplan ist bereits beendet.',
+  CLASS_HAS_ATTENDANCE_HISTORY:
+    'Für diese Klasse sind bereits Anwesenheiten oder Fehlzeiten erfasst. Der Blockplan kann nicht mehr korrigiert werden.',
+  NEXT_PLAN_FINISHED: 'Der gewählte Blockplan ist bereits beendet.',
   CLASS_HAS_NO_STUDENTS: 'Die Klasse hat keine Schüler.',
   CLASS_HAS_REMAINING_SLOTS:
     'Heute stehen für die Klasse noch Unterrichtszeiten an.',
@@ -178,8 +180,6 @@ export const API_ERRORS: Record<string, string> = {
   TIMETABLE_DRAFT_SESSION_CHANGED:
     'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.',
   // Export
-  NO_ACTIVE_EXPORT_BLOCK:
-    'Mindestens eine ausgewählte Klasse hat heute keinen laufenden Unterrichtsblock.',
   INVALID_EXPORT_SELECTION:
     'Die Auswahl passt nicht mehr zur Klassenliste. Lade die Seite neu.',
   // Klassenlotse

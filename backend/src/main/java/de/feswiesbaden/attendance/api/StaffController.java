@@ -276,20 +276,26 @@ public class StaffController {
     return new CorrectionResult(attendance.removeManualAbsence(studentId, date));
   }
 
-  /** Lädt die Anwesenheiten des laufenden Blocks als UTF-8-CSV herunter */
+  /** Lädt den zugeordneten Blockplan mit Tagesanwesenheiten je Unterrichtsblock als UTF-8-CSV */
   @PostMapping("/attendance/export")
   public ResponseEntity<byte[]> exportAttendance(@Valid @RequestBody ExportRequest request) {
     var csv =
         new StringBuilder(
             "﻿Klasse;Vorname;Nachname;Unentschuldigtes Konto (min);Entschuldigtes Konto (min);"
                 + "Unentschuldigte Unterrichtsstunden;Entschuldigte Unterrichtsstunden;"
-                + "Unentschuldigte Fehltage;Entschuldigte Fehltage;Tagesdetails (Berliner Datum)\r\n");
+                + "Unentschuldigte Fehltage;Entschuldigte Fehltage;Blockplan (Berliner Datum);"
+                + "Unterrichtsblöcke und Tagesdetails (Berliner Datum)\r\n");
     for (var student : attendance.readExport(request.classes())) {
-      var details = new StringJoiner(" / ");
-      for (var day : student.days()) {
-        details.add(
-            "%s | %s | %d min unentschuldigt | %d min entschuldigt"
-                .formatted(day.date(), day.status(), day.unexcusedMinutes(), day.excusedMinutes()));
+      var blocks = new StringJoiner(" // ").setEmptyValue("Keine zugeordneten Unterrichtsblöcke");
+      for (var block : student.blocks()) {
+        var details = new StringJoiner(" / ").setEmptyValue("keine Tagesdaten");
+        for (var day : block.days()) {
+          details.add(
+              "%s | %s | %d min unentschuldigt | %d min entschuldigt"
+                  .formatted(
+                      day.date(), day.status(), day.unexcusedMinutes(), day.excusedMinutes()));
+        }
+        blocks.add("%s bis %s: %s".formatted(block.startsOn(), block.endsOn(), details));
       }
       csv.append(csvText(student.classCode()))
           .append(';')
@@ -309,7 +315,9 @@ public class StaffController {
           .append(';')
           .append(student.excusedDays())
           .append(';')
-          .append(csvText(details.toString()))
+          .append(csvText("%s bis %s".formatted(student.planStartsOn(), student.planEndsOn())))
+          .append(';')
+          .append(csvText(blocks.toString()))
           .append("\r\n");
     }
     return ResponseEntity.ok()
