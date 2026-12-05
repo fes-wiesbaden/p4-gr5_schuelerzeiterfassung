@@ -180,8 +180,6 @@ export const API_ERRORS: Record<string, string> = {
   TIMETABLE_DRAFT_SESSION_CHANGED:
     'Die Sitzung des Entwurfs hat sich geändert. Lade die Seite neu.',
   // Export
-  NO_ACTIVE_EXPORT_BLOCK:
-    'Mindestens eine ausgewählte Klasse hat heute keinen laufenden Unterrichtsblock.',
   INVALID_EXPORT_SELECTION:
     'Die Auswahl passt nicht mehr zur Klassenliste. Lade die Seite neu.',
   // Klassenlotse

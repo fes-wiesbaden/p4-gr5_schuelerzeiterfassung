@@ -131,7 +131,7 @@ class StaffApiErrors {
               "ATTENDANCE_ALREADY_PRESENT",
               "OVERLAPPING_PLANNED_ATTENDANCE_STATUS" ->
           error(HttpStatus.CONFLICT, code);
-      case "NO_ACTIVE_EXPORT_BLOCK",
+      case "NO_EXPORT_BLOCK_DATA",
               "INVALID_EXPORT_SELECTION",
               "INVALID_TEACHER_PASSWORD",
               "INVALID_TERMINAL_NUMBER",

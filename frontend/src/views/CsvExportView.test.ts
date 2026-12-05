@@ -74,16 +74,26 @@ it('lädt eine Klasse, einen Schüler und eine klassenübergreifende Gruppe heru
   expect(download).toHaveBeenCalledTimes(3)
 })
 
-it('erklärt, wenn eine Klasse heute keinen laufenden Unterrichtsblock hat', async () => {
-  stubFetch(() =>
-    Response.json({ code: 'NO_ACTIVE_EXPORT_BLOCK' }, { status: 400 })
-  )
-  const wrapper = await mountView()
-
-  await wrapper.get('form').trigger('submit')
-  await flushPromises()
-
-  expect(wrapper.get('[role="alert"]').text()).toContain(
-    'keinen laufenden Unterrichtsblock'
-  )
-})
+it.each([
+  ['class', 'Für die ausgewählte Klasse'],
+  ['student', 'Für den ausgewählten Schüler'],
+  ['group', 'Für mindestens einen Schüler der Gruppe']
+] as const)(
+  'erklärt fehlende Blockplandaten für die Auswahl %s',
+  async (mode, subject) => {
+    stubFetch(() =>
+      Response.json({ code: 'NO_EXPORT_BLOCK_DATA' }, { status: 400 })
+    )
+    const wrapper = await mountView()
+    await wrapper.get('select').setValue(mode)
+    await flushPromises()
+    if (mode === 'student') await wrapper.findAll('select')[1]!.setValue('11')
+    if (mode === 'group')
+      await wrapper.get('input[type="checkbox"]').setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(
+      `${subject} sind die Blockplandaten nicht mehr verfügbar.`
+    )
+  }
+)
