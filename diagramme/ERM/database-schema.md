@@ -210,19 +210,21 @@ die Slots (V8).
 
 Ein **Unterrichtsausfall**: eine für ein Datum als ausgefallen markierte
 Unterrichtszeit einer Klasse (V10). Sie zählt nicht als geplanter Unterricht
-und greift über die Zeitüberschneidung mit den Slots des Tages.
+und greift über die Zeitüberschneidung mit den Slots des Tages. Seit V15 gilt
+der Ausfall nur innerhalb des Blockplans, in dem er eingetragen wurde.
 
 | Column | MySQL type | Rules | Example |
 | --- | --- | --- | --- |
 | `id` | `BIGINT` | primary key, auto increment | `3` |
 | `class_id` | `BIGINT` | not null, foreign key to `school_class.id`, `ON DELETE CASCADE` | `13` |
+| `block_plan_id` | `BIGINT` | not null, foreign key to `block_plan.id` | `1` |
 | `lesson_date` | `DATE` | not null | `2026-10-12` |
 | `start_time` | `TIME` | not null | `09:15:00` |
 | `end_time` | `TIME` | not null; DB CHECK `start_time < end_time` | `10:45:00` |
 | `created_by` | `BIGINT` | nullable, foreign key to `staff.id`, `ON DELETE SET NULL` | `1` |
 | `created_at` | `DATETIME` | not null, UTC | `2026-10-12 06:00:00` |
 
-`UNIQUE(class_id, lesson_date, start_time)` verhindert doppelte Einträge.
+`UNIQUE(class_id, block_plan_id, lesson_date, start_time)` verhindert doppelte Einträge pro Blockplan.
 Das Zurücknehmen löscht die Zeile; die Neuberechnung der Fehlzeiten steht als
 `LESSON_CANCELLATION` in `attendance_audit`.
 
@@ -589,7 +591,7 @@ mehr bestehen. Schüler, Staff, Terminals und Räume bleiben erhalten.
 | Scan idempotency | primary key `raw_scan.scan_id` |
 | Raw scan retention and log view | `INDEX(raw_scan.created_at)` (V2), `INDEX(raw_scan.scanned_at)` (V12) |
 | Manual booking idempotency | `UNIQUE(attendance_audit.attendance_id, attendance_audit.request_id)` (V7) |
-| Lesson cancellation | `UNIQUE(lesson_cancellation.class_id, lesson_date, start_time)` (V10) |
+| Lesson cancellation | `UNIQUE(lesson_cancellation.class_id, block_plan_id, lesson_date, start_time)` (V15) |
 | Daily attendance | `UNIQUE(attendance.student_id, attendance.attendance_date)` |
 | Audit reconciliation | `INDEX(attendance_audit.attendance_id)`, `INDEX(attendance_audit.occurred_at)` |
 | Retention | `UNIQUE(deletion_date.delete_after)`, `INDEX(attendance_audit.deletion_date_id)` |
@@ -643,6 +645,7 @@ Requests keine Überschneidung einschleusen.
 - `timetable 1 — N timetable_period`
 - `staff 0..1 — N timetable_slot` als unterrichtende Lehrkraft
 - `school_class 1 — N lesson_cancellation`
+- `block_plan 1 — N lesson_cancellation`
 - `student 1 — N planned_attendance_status`; jede Vormerkung hat eine
   `deletion_date` und die eintragende Person in `staff`
 - `block_plan 1 — N block_assignment`

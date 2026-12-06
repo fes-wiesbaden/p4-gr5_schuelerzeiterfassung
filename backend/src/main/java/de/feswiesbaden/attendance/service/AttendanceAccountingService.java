@@ -35,7 +35,6 @@ import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.DayA
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.FullDay;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.ManualAbsence;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.ManualAbsenceEntry;
-import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Period;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.PlannedStatus;
 import de.feswiesbaden.attendance.repository.AttendanceAccountingRepository.Slot;
 import de.feswiesbaden.attendance.repository.RawScanRepository;
@@ -835,7 +834,7 @@ public class AttendanceAccountingService {
     return result;
   }
 
-  /** Liest Tagesdetails seit Beginn des laufenden Blocks und die gebuchten Zeugniswerte */
+  /** Liest den zugeordneten Blockplan mit Tagesdetails je Unterrichtsblock und aktuellen Konten */
   @Transactional(readOnly = true)
   public List<StudentExport> readExport(Map<Long, List<Long>> selection) {
     var actor = authorization.currentStaff();
@@ -845,7 +844,6 @@ public class AttendanceAccountingService {
       throw new AccessDeniedException("CLASS_ACCESS_DENIED");
     }
     var now = now();
-    var today = berlinDate(now);
     List<StudentExport> result = new ArrayList<>();
     for (var schoolClass : accessible) {
       var selected = selection.get(schoolClass.id());
@@ -853,14 +851,6 @@ public class AttendanceAccountingService {
         continue;
       }
       var classId = schoolClass.id();
-      var lessons = lessons(readPlan(classId), false);
-      var start =
-          lessons.periods().stream()
-              .filter(
-                  period -> !today.isBefore(period.startsOn()) && !today.isAfter(period.endsOn()))
-              .map(Period::startsOn)
-              .findFirst()
-              .orElseThrow(() -> new IllegalArgumentException("NO_ACTIVE_EXPORT_BLOCK"));
       var ids = Set.copyOf(selected);
       var roster =
           students.findAttendanceStudents(classId).stream()
@@ -870,14 +860,53 @@ public class AttendanceAccountingService {
         throw new IllegalArgumentException("INVALID_EXPORT_SELECTION");
       }
 
-      var audits = accounting.findClassDayAudits(classId, start, today, today);
-      var plannedStatuses =
-          accounting.findClassPlannedStatuses(classId, start, today, today).stream()
-              .collect(
-                  Collectors.groupingBy(
-                      PlannedStatus::date, Collectors.groupingBy(PlannedStatus::studentId)));
+      var plan = readPlan(classId);
+      if (!retained(plan, now)) {
+        throw new IllegalArgumentException("NO_EXPORT_BLOCK_DATA");
+      }
+      var blocks = exportBlocks(lessons(plan, false), roster, now);
+      for (var student : students.findByClassId(classId)) {
+        if (ids.isEmpty() || ids.contains(student.id())) {
+          result.add(
+              new StudentExport(
+                  schoolClass.classCode(),
+                  student.firstName(),
+                  student.lastName(),
+                  student.unexcusedMinutes(),
+                  student.excusedMinutes(),
+                  student.unexcusedHours(),
+                  student.excusedHours(),
+                  student.unexcusedDays(),
+                  student.excusedDays(),
+                  plan.startsOn(),
+                  plan.endsOn(),
+                  blocks.getOrDefault(student.id(), List.of())));
+        }
+      }
+    }
+    return result;
+  }
+
+  private Map<Long, List<ExportBlock>> exportBlocks(
+      ClassLessons lessons, List<AttendanceStudent> roster, LocalDateTime now) {
+    if (lessons.periods().isEmpty() || roster.isEmpty()) {
+      return Map.of();
+    }
+    var today = berlinDate(now);
+    var plan = lessons.plan();
+    var end = plan.endsOn().isBefore(today) ? plan.endsOn() : today;
+    var audits = accounting.findClassDayAudits(plan.classId(), plan.startsOn(), end, today);
+    var plannedStatuses =
+        accounting.findClassPlannedStatuses(plan.classId(), plan.startsOn(), end, today).stream()
+            .collect(
+                Collectors.groupingBy(
+                    PlannedStatus::date, Collectors.groupingBy(PlannedStatus::studentId)));
+    Map<Long, List<ExportBlock>> blocks = new HashMap<>();
+    for (var period : lessons.periods()) {
       Map<Long, List<ExportDay>> days = new HashMap<>();
-      for (var date = start; !date.isAfter(today); date = date.plusDays(1)) {
+      for (var date = period.startsOn();
+          !date.isAfter(period.endsOn()) && !date.isAfter(end);
+          date = date.plusDays(1)) {
         var daySlots = lessons.on(date);
         var dayAudits = audits.getOrDefault(date, Map.of());
         var dayStatuses = plannedStatuses.getOrDefault(date, Map.of());
@@ -898,31 +927,27 @@ public class AttendanceAccountingService {
           }
         }
       }
-      for (var student : students.findByClassId(classId)) {
-        if (ids.isEmpty() || ids.contains(student.id())) {
-          result.add(
-              new StudentExport(
-                  schoolClass.classCode(),
-                  student.firstName(),
-                  student.lastName(),
-                  student.unexcusedMinutes(),
-                  student.excusedMinutes(),
-                  student.unexcusedHours(),
-                  student.excusedHours(),
-                  student.unexcusedDays(),
-                  student.excusedDays(),
-                  days.getOrDefault(student.id(), List.of())));
-        }
+      for (var student : roster) {
+        blocks
+            .computeIfAbsent(student.id(), id -> new ArrayList<>())
+            .add(
+                new ExportBlock(
+                    period.startsOn(),
+                    period.endsOn(),
+                    days.getOrDefault(student.id(), List.of())));
       }
     }
-    return result;
+    return blocks;
   }
 
   /** Enthält die Tageswerte für den CSV-Export */
   public record ExportDay(
       LocalDate date, AttendanceStatus status, long unexcusedMinutes, long excusedMinutes) {}
 
-  /** Enthält die gebuchten Zeugniswerte und Tagesdetails des laufenden Blocks */
+  /** Enthält einen Unterrichtsblock mit den bisherigen Tageswerten */
+  public record ExportBlock(LocalDate startsOn, LocalDate endsOn, List<ExportDay> days) {}
+
+  /** Enthält die aktuellen Konten und die Unterrichtsblöcke des zugeordneten Blockplans */
   public record StudentExport(
       String classCode,
       String firstName,
@@ -933,7 +958,9 @@ public class AttendanceAccountingService {
       int excusedHours,
       int unexcusedDays,
       int excusedDays,
-      List<ExportDay> days) {}
+      LocalDate planStartsOn,
+      LocalDate planEndsOn,
+      List<ExportBlock> blocks) {}
 
   /**
    * Beschreibt den Tag eines Schülers für Live-Anwesenheit und Export. Liefert null, wenn für ihn
@@ -1415,11 +1442,11 @@ public class AttendanceAccountingService {
     if (cancel) {
       for (var slot : added) {
         accounting.insertCancellation(
-            classId, date, slot.startsAt(), slot.endsAt(), actor.id(), now);
+            classId, plan.planId(), date, slot.startsAt(), slot.endsAt(), actor.id(), now);
       }
     } else {
       for (var cancellation : recorded) {
-        accounting.deleteCancellation(classId, date, cancellation.startsAt());
+        accounting.deleteCancellation(classId, plan.planId(), date, cancellation.startsAt());
       }
     }
     var today = berlinDate(now);
@@ -1465,7 +1492,7 @@ public class AttendanceAccountingService {
         plan,
         periods,
         accounting.findSlots(plan.timetableId(), lock),
-        accounting.findCancellations(plan.classId()));
+        accounting.findCancellations(plan.classId(), plan.planId()));
   }
 
   /**

@@ -437,6 +437,10 @@ onUnmounted(() =>
           Einträge werden geladen …
         </p>
       </div>
+      <slot
+        v-if="loaded && !loadingList && !loadFailed && rows.length"
+        name="after-results"
+      />
     </template>
   </section>
 </template>

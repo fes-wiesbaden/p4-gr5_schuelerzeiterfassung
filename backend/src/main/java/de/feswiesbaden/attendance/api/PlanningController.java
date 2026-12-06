@@ -196,6 +196,14 @@ public class PlanningController {
     classes.changeBlockPlan(classId, request.expectedBlockPlanId(), request.nextBlockPlanId());
   }
 
+  /** Korrigiert den aktuellen Blockplan einer Klasse ohne Anwesenheitshistorie */
+  @PostMapping("/classes/{classId}/block-plan-correction")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  public void correctBlockPlan(
+      @PathVariable Long classId, @Valid @RequestBody PlanChangeRequest request) {
+    classes.correctBlockPlan(classId, request.expectedBlockPlanId(), request.nextBlockPlanId());
+  }
+
   /** Enthält das Datum und optional die Anfangszeit der ausfallenden Unterrichtszeit */
   public record CancellationRequest(@NotNull LocalDate date, LocalTime startsAt) {}
 

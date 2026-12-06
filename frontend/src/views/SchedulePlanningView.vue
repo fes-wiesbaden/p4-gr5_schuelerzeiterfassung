@@ -25,6 +25,7 @@ import {
   addSlot,
   assignBlock,
   changeBlockPlan,
+  correctBlockPlan,
   createBlockPlan,
   createTimetable,
   deleteSlot,
@@ -35,13 +36,14 @@ import {
   type Slot,
   type Weekday
 } from '@/api/planning'
+import BlockPlanHeatmap from '@/components/BlockPlanHeatmap.vue'
 import ClassTimetableWeek from '@/components/ClassTimetableWeek.vue'
 import GermanDateInput from '@/components/GermanDateInput.vue'
 import GermanTimeInput from '@/components/GermanTimeInput.vue'
 import PageError from '@/components/PageError.vue'
 import TimetableGrid from '@/components/TimetableGrid.vue'
 import { confirmAction } from '@/confirm'
-import { formatDate, formatTime } from '@/dateTime'
+import { formatDate, formatTime, todayInBerlin } from '@/dateTime'
 import { showNotice } from '@/notice'
 import { useAuthStore } from '@/stores/auth'
 
@@ -76,6 +78,7 @@ const blockPlanForm = reactive({ name: '', startsOn: '', endsOn: '' })
 const blockForm = reactive({ startsOn: '', endsOn: '' })
 const assignmentForm = reactive({ blockId: null as number | null })
 const planChangeForm = reactive({ nextBlockPlanId: null as number | null })
+const correctionPlanId = ref<number | null>(null)
 
 const selectedTimetable = computed(() =>
   overview.value?.timetables.find((t) => t.id === selectedTimetableId.value)
@@ -146,6 +149,14 @@ const nextPlanCandidates = computed(
       (plan) => classPlan.value && plan.startsOn > classPlan.value.endsOn
     ) ?? []
 )
+const correctionPlans = computed(() => {
+  const today = todayInBerlin()
+  return (
+    overview.value?.blockPlans.filter(
+      (plan) => plan.id !== classPlan.value?.id && plan.endsOn >= today
+    ) ?? []
+  )
+})
 
 function classCodes(classIds: number[]): string {
   const codes = classIds
@@ -329,7 +340,7 @@ async function submitBlock() {
   if (
     await run(async () => {
       await addBlock(planId, { ...blockForm })
-      return 'Block hinzugefügt.'
+      return 'Unterrichtsblock hinzugefügt.'
     })
   ) {
     blockForm.startsOn = ''
@@ -373,6 +384,32 @@ async function submitReset() {
   })
 }
 
+async function submitPlanCorrection() {
+  const schoolClass = selectedClass.value
+  const target = correctionPlans.value.find(
+    (plan) => plan.id === correctionPlanId.value
+  )
+  if (
+    !schoolClass ||
+    !target ||
+    !(await confirmAction({
+      title: 'Blockplan korrigieren?',
+      message: `Für ${schoolClass.classCode} wird „${target.name}“ ausgewählt. Bisherige Unterrichtsblock-Zuordnungen der Klasse werden entfernt.`,
+      confirmLabel: 'Blockplan korrigieren'
+    }))
+  ) {
+    return
+  }
+  if (
+    await run(async () => {
+      await correctBlockPlan(schoolClass.id, schoolClass.blockPlanId, target.id)
+      return `Blockplan der Klasse ${schoolClass.classCode} korrigiert.`
+    })
+  ) {
+    correctionPlanId.value = null
+  }
+}
+
 async function submitPlanChange() {
   const schoolClass = selectedClass.value
   const nextPlanId = planChangeForm.nextBlockPlanId
@@ -412,6 +449,7 @@ watch(activeTab, () => {
 watch(selectedClassId, () => {
   assignmentForm.blockId = null
   planChangeForm.nextBlockPlanId = null
+  correctionPlanId.value = null
 })
 
 onMounted(() => {
@@ -487,7 +525,8 @@ onUnmounted(() => {
 
             <p class="planning__hint">
               Das Wochenraster gilt in allen Unterrichtsblöcken der zugeordneten
-              Klassen.
+              Klassen. Ausfälle trägst du oben im Wochenstundenplan der Klasse
+              ein.
             </p>
             <TimetableGrid
               :days="templateDays"
@@ -646,6 +685,12 @@ onUnmounted(() => {
               </div>
             </dl>
 
+            <BlockPlanHeatmap
+              v-if="selectedBlockPlan"
+              :key="selectedBlockPlan.id"
+              :plan="selectedBlockPlan"
+            />
+
             <div class="planning__table-scroll">
               <table class="planning__table">
                 <caption class="visually-hidden">
@@ -678,7 +723,7 @@ onUnmounted(() => {
 
             <div class="planning__forms">
               <form class="planning__form" @submit.prevent="submitBlock">
-                <h3>Block hinzufügen</h3>
+                <h3>Unterrichtsblock hinzufügen</h3>
                 <div class="planning__pair">
                   <label>
                     <span>Beginn</span>
@@ -699,7 +744,7 @@ onUnmounted(() => {
                 </div>
                 <Button
                   type="submit"
-                  label="Block speichern"
+                  label="Unterrichtsblock speichern"
                   :disabled="busy || selectedBlockPlanId === null"
                 />
               </form>
@@ -815,6 +860,41 @@ onUnmounted(() => {
                     type="submit"
                     label="Zuordnen"
                     :disabled="busy || !selectedBlock"
+                  />
+                </form>
+
+                <form
+                  class="planning__form"
+                  @submit.prevent="submitPlanCorrection"
+                >
+                  <h3>Blockplan korrigieren</h3>
+                  <p class="planning__note">
+                    Nur für Klassen ohne erfasste Anwesenheiten oder Fehlzeiten.
+                  </p>
+                  <label>
+                    <span>Richtiger Blockplan</span>
+                    <select
+                      v-model="correctionPlanId"
+                      required
+                      :disabled="!correctionPlans.length"
+                    >
+                      <option
+                        v-for="plan in correctionPlans"
+                        :key="plan.id"
+                        :value="plan.id"
+                      >
+                        {{ plan.name }} ({{ formatDate(plan.startsOn) }} –
+                        {{ formatDate(plan.endsOn) }})
+                      </option>
+                    </select>
+                  </label>
+                  <p v-if="!correctionPlans.length" class="planning__note">
+                    Es gibt keinen anderen Blockplan zur Auswahl.
+                  </p>
+                  <Button
+                    type="submit"
+                    label="Blockplan korrigieren"
+                    :disabled="busy || correctionPlanId === null"
                   />
                 </form>
 
